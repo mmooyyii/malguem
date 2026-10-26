@@ -93,7 +93,6 @@
     <string name="menu_jump">Go to page</string>
     <string name="menu_zoom">Font size</string>
     <string name="menu_theme">Theme: %1$s</string>
-    <string name="menu_theme_title">Theme</string>
     <string name="theme_light">Light</string>
     <string name="theme_dark">Dark</string>
     <string name="theme_sepia">Sepia</string>

@@ -82,7 +82,6 @@
     <string name="menu_jump">跳转到页</string>
     <string name="menu_zoom">字号</string>
     <string name="menu_theme">主题: %1$s</string>
-    <string name="menu_theme_title">阅读主题</string>
     <string name="theme_light">日间</string>
     <string name="theme_dark">夜间</string>
     <string name="theme_sepia">护眼</string>

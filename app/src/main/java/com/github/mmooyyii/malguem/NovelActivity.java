@@ -431,7 +431,7 @@ public class NovelActivity extends AppCompatActivity {
                     } else if (which == 2) {
                         showZoomDialog();
                     } else if (which == 3) {
-                        showThemeDialog();
+                        nextTheme();
                     } else if (which == 4) {
                         showPage = !showPage;
                         getSharedPreferences("settings", MODE_PRIVATE).edit().putBoolean("novel_show_page", showPage).apply();
@@ -516,25 +516,13 @@ public class NovelActivity extends AppCompatActivity {
 
     private static final int[] TEXT_ZOOMS = {75, 90, 100, 115, 130, 150, 175, 200};
 
-    private void showThemeDialog() {
-        String[] names = new String[THEME_NAMES.length];
-        for (int i = 0; i < names.length; i++) {
-            names[i] = getString(THEME_NAMES[i]);
-        }
-        new AlertDialog.Builder(this)
-                .setTitle(R.string.menu_theme_title)
-                .setSingleChoiceItems(names, theme, (dialog, which) -> {
-                    dialog.dismiss();
-                    if (which == theme) {
-                        return;
-                    }
-                    theme = which;
-                    getSharedPreferences("settings", MODE_PRIVATE).edit().putInt("novel_theme", theme).apply();
-                    applyBackground();
-                    // 重新渲染当前页并按比例回到原位置
-                    notifyPageChanged(currentRatio());
-                })
-                .show();
+    // 菜单里点一次切到下一个主题, 末尾回到日间
+    private void nextTheme() {
+        theme = (theme + 1) % THEME_BG.length;
+        getSharedPreferences("settings", MODE_PRIVATE).edit().putInt("novel_theme", theme).apply();
+        applyBackground();
+        // 重新渲染当前页并按比例回到原位置
+        notifyPageChanged(currentRatio());
     }
 
     private void showZoomDialog() {
