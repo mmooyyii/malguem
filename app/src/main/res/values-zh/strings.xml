@@ -68,7 +68,7 @@
 
     <string name="help_title">帮助</string>
     <string name="help_version">版本: %1$s</string>
-    <string name="help_keys">按键说明:\n· 菜单键 / 长按OK — 书: 切换漫画/小说; 数据源: 编辑/删除; 最近阅读: 切换/移除\n· 设置键 — 删除聚焦那本书的索引与封面\n· 阅读中按OK — 目录 / 跳页 / 字号 / 夜间 / 阅读方向 / 单页</string>
+    <string name="help_keys">按键说明:\n· 菜单键 / 长按OK — 书: 切换漫画/小说; 数据源: 编辑/删除; 最近阅读: 切换/移除\n· 设置键 — 删除聚焦那本书的索引与封面\n· 阅读中按OK — 目录 / 跳页 / 字号 / 主题 / 阅读方向 / 单页</string>
     <string name="help_cache">缓存:\n封面 %1$d 张, %2$s\n索引 %3$d 本, %4$s\n更新包 %5$s</string>
     <string name="check_update">检查更新</string>
     <string name="update_source_title">自定义更新源</string>
@@ -81,7 +81,13 @@
     <string name="menu_toc">目录</string>
     <string name="menu_jump">跳转到页</string>
     <string name="menu_zoom">字号</string>
-    <string name="menu_dark">夜间模式: %1$s</string>
+    <string name="menu_theme">主题: %1$s</string>
+    <string name="menu_theme_title">阅读主题</string>
+    <string name="theme_light">日间</string>
+    <string name="theme_dark">夜间</string>
+    <string name="theme_sepia">护眼</string>
+    <string name="theme_black">纯黑 (OLED)</string>
+    <string name="theme_low_contrast">低对比</string>
     <string name="menu_direction">阅读方向: %1$s</string>
     <string name="menu_single">单页模式: %1$s</string>
     <string name="menu_to_comic">切换为漫画模式</string>

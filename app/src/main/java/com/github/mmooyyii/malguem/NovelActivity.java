@@ -80,16 +80,30 @@ public class NovelActivity extends AppCompatActivity {
     int epub_book_page;
     int resource_id;
     String book_uri;
-    boolean dark; // 夜间模式, 全局设置
+    int theme; // 阅读主题, 下标对应 THEME_*, 全局设置
     boolean showPage; // 右下角页码/百分比, 全局设置, 默认隐藏 (会挡住末行正文, issue #1)
 
-    // 注入的夜间样式: 全部 !important, 不管 epub 自带 css 在前在后都能盖住; 图片稍调暗
-    private static final String DARK_CSS = "<style>"
-            + "html,body{background:#121212 !important;color:#c9c9c9 !important}"
-            + "body *{background-color:transparent !important;color:#c9c9c9 !important;border-color:#3a3a3a !important}"
-            + "a{color:#8ab4f8 !important}"
-            + "img,svg,video{opacity:0.85}"
-            + "</style>";
+    // 阅读主题: 日间 / 夜间 / 护眼(sepia) / 纯黑(OLED 上黑像素不发光) / 低对比(深灰底+灰字, 减轻散光的光晕感).
+    // 日间不注入样式, 保留 epub 自带配色; 其余全部 !important, 不管 epub 自带 css 在前在后都能盖住
+    private static final int[] THEME_NAMES = {
+            R.string.theme_light, R.string.theme_dark, R.string.theme_sepia, R.string.theme_black, R.string.theme_low_contrast};
+    private static final int[] THEME_BG = {0xFFFFFFFF, 0xFF121212, 0xFFF4ECD8, 0xFF000000, 0xFF2E2E2E};
+    private static final String[] THEME_CSS = {
+            "",
+            themeCss("#121212", "#c9c9c9", "#8ab4f8", "#3a3a3a", "0.85"),
+            themeCss("#f4ecd8", "#5b4636", "#8b5a2b", "#d8c8a8", "1"),
+            themeCss("#000000", "#b0b0b0", "#8ab4f8", "#2a2a2a", "0.8"),
+            themeCss("#2e2e2e", "#a8a8a8", "#9ab0d0", "#4a4a4a", "0.85"),
+    };
+
+    private static String themeCss(String bg, String fg, String link, String border, String imgOpacity) {
+        return "<style>"
+                + "html,body{background:" + bg + " !important;color:" + fg + " !important}"
+                + "body *{background-color:transparent !important;color:" + fg + " !important;border-color:" + border + " !important}"
+                + "a{color:" + link + " !important}"
+                + "img,svg,video{opacity:" + imgOpacity + "}"
+                + "</style>";
+    }
 
     ResourceInterface client;
 
@@ -116,7 +130,12 @@ public class NovelActivity extends AppCompatActivity {
         webSettings.setUseWideViewPort(false);
         webSettings.setJavaScriptEnabled(true);
         webSettings.setTextZoom(getSharedPreferences("settings", MODE_PRIVATE).getInt("novel_text_zoom", 100));
-        dark = getSharedPreferences("settings", MODE_PRIVATE).getBoolean("novel_dark", false);
+        var settings = getSharedPreferences("settings", MODE_PRIVATE);
+        // 老版本只有夜间开关 (novel_dark), 没存过主题时按它取初值
+        theme = settings.getInt("novel_theme", settings.getBoolean("novel_dark", false) ? 1 : 0);
+        if (theme < 0 || theme >= THEME_BG.length) {
+            theme = 0;
+        }
         showPage = getSharedPreferences("settings", MODE_PRIVATE).getBoolean("novel_show_page", false);
         pageView.setVisibility(showPage ? View.VISIBLE : View.GONE);
         applyBackground();
@@ -278,18 +297,16 @@ public class NovelActivity extends AppCompatActivity {
     // WebView 自身背景也变深色, 避免翻页/加载间隙白屏闪一下;
     // 外层同色, 换章时 WebView 暂时透明, 露出来的底色不能不一样
     private void applyBackground() {
-        int bg = dark ? 0xFF121212 : 0xFFFFFFFF;
+        int bg = THEME_BG[theme];
         novelView.setBackgroundColor(bg);
         ((View) novelView.getParent()).setBackgroundColor(bg);
     }
 
-    // 注入样式到 </head> 前 (没有 head 就拼在最前面): 图片尺寸约束 + 夜间色.
+    // 注入样式到 </head> 前 (没有 head 就拼在最前面): 图片尺寸约束 + 主题色.
     // 图片必须限制在一屏内 —— 多列分页下超过列高的图会被生生切断, 且会把分页算歪
     private String decorate(String html) {
         var css = new StringBuilder("<style>img,svg{max-width:100% !important;max-height:100vh !important}</style>");
-        if (dark) {
-            css.append(DARK_CSS);
-        }
+        css.append(THEME_CSS[theme]);
         int i = html.toLowerCase().indexOf("</head>");
         if (i >= 0) {
             return html.substring(0, i) + css + html.substring(i);
@@ -401,7 +418,7 @@ public class NovelActivity extends AppCompatActivity {
                 getString(R.string.menu_toc),
                 getString(R.string.menu_jump),
                 getString(R.string.menu_zoom),
-                getString(R.string.menu_dark, getString(dark ? R.string.on : R.string.off)),
+                getString(R.string.menu_theme, getString(THEME_NAMES[theme])),
                 getString(R.string.layout_page_num, getString(showPage ? R.string.on : R.string.off)),
                 getString(R.string.menu_to_comic),
         };
@@ -414,11 +431,7 @@ public class NovelActivity extends AppCompatActivity {
                     } else if (which == 2) {
                         showZoomDialog();
                     } else if (which == 3) {
-                        dark = !dark;
-                        getSharedPreferences("settings", MODE_PRIVATE).edit().putBoolean("novel_dark", dark).apply();
-                        applyBackground();
-                        // 重新渲染当前页并按比例回到原位置
-                        notifyPageChanged(currentRatio());
+                        showThemeDialog();
                     } else if (which == 4) {
                         showPage = !showPage;
                         getSharedPreferences("settings", MODE_PRIVATE).edit().putBoolean("novel_show_page", showPage).apply();
@@ -502,6 +515,27 @@ public class NovelActivity extends AppCompatActivity {
     }
 
     private static final int[] TEXT_ZOOMS = {75, 90, 100, 115, 130, 150, 175, 200};
+
+    private void showThemeDialog() {
+        String[] names = new String[THEME_NAMES.length];
+        for (int i = 0; i < names.length; i++) {
+            names[i] = getString(THEME_NAMES[i]);
+        }
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.menu_theme_title)
+                .setSingleChoiceItems(names, theme, (dialog, which) -> {
+                    dialog.dismiss();
+                    if (which == theme) {
+                        return;
+                    }
+                    theme = which;
+                    getSharedPreferences("settings", MODE_PRIVATE).edit().putInt("novel_theme", theme).apply();
+                    applyBackground();
+                    // 重新渲染当前页并按比例回到原位置
+                    notifyPageChanged(currentRatio());
+                })
+                .show();
+    }
 
     private void showZoomDialog() {
         var prefs = getSharedPreferences("settings", MODE_PRIVATE);
