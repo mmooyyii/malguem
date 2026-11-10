@@ -4,24 +4,34 @@ import android.animation.TimeInterpolator;
 import android.animation.ValueAnimator;
 import android.view.animation.DecelerateInterpolator;
 import android.view.animation.LinearInterpolator;
+import android.view.View;
 import android.webkit.WebView;
 
+import java.util.function.IntSupplier;
+
 // 遥控器上下键的平滑滚动, 替代 WebView 生硬的原生步进/整屏瞬移:
-// 短按滚一屏(减速收尾), 长按匀速巡航, 松手顺势滑行减速停 —— 小说页与漫画双栏共用
+// 短按滚一屏(减速收尾), 长按匀速巡航, 松手顺势滑行减速停 —— 小说页与漫画双栏共用.
+// 滚的是 View 自带的 scrollY, 所以 WebView 和原生漫画页 (PageImageView) 都能用, 差别只在最大滚动量怎么算
 public class SmoothScroller {
 
-    private final WebView view;
+    private final View view;
+    private final IntSupplier maxScroll;
     private ValueAnimator animator;
     private boolean cruising = false;
     private int cruiseDir = 0;
 
+    @SuppressWarnings("deprecation")
     public SmoothScroller(WebView view) {
-        this.view = view;
+        this(view, () -> (int) (view.getContentHeight() * view.getScale()) - view.getHeight());
     }
 
-    @SuppressWarnings("deprecation")
+    public SmoothScroller(View view, IntSupplier maxScroll) {
+        this.view = view;
+        this.maxScroll = maxScroll;
+    }
+
     private int maxScrollY() {
-        return Math.max(0, (int) (view.getContentHeight() * view.getScale()) - view.getHeight());
+        return Math.max(0, maxScroll.getAsInt());
     }
 
     private int clamp(int y) {

@@ -85,6 +85,11 @@ JAVA_HOME=/opt/homebrew/opt/openjdk@21 ANDROID_HOME=$HOME/Library/Android/sdk ./
 - 阅读界面: `NovelActivity` (WebView 翻章) / `ComicActivity` (左右双栏), 文件列表菜单键/长按OK切换两种模式;
   两个 Activity 用 `Theme.Malguem.Reader` (windowFullscreen) + `Fullscreen.apply` 藏掉系统栏,
   阅读菜单关掉会让窗口重新获焦, 所以 onWindowFocusChanged 里要再藏一次
+- 漫画页有两条显示路径, `ComicActivity.Pane` 每栏各管一套: 纯图片的页 (cbz / OPDS 页流, `Book.pageImage` 返回字节)
+  解码成位图画在 `PageImageView` 上, 不经 WebView; html 页 (epub) 走 WebView. WebView 按需创建, 整本都是图片的书全程不建.
+  `PageImageView.decode` 返回 null 的图自动退回 WebView: 动图 gif, 系统解不了的格式 (avif 要 Android 12),
+  适应宽度下边长仍超 4096 的条漫 (超过 GPU 纹理尺寸, 硬件加速画出来是空白, 要分块才行, 还没做).
+  翻页遮罩只在有栏走 WebView 时才盖 (位图是同一帧换上的, 不需要). epub 漫画的"单图页"还没切到原生, 是下一步
 - 两个阅读界面的 WebView 都用 `file:///android_asset/` 当 baseUrl (工程里根本没有 assets 目录, 纯历史占位),
   于是页面里的相对引用解析出来的 path 会带上这一段, `shouldInterceptRequest` 收到的是
   `/android_asset/cbz-page/0.jpg` —— 资源请求一律先过 `Books.webPath` 把它剥掉.

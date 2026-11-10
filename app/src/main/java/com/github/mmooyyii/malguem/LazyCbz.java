@@ -183,6 +183,14 @@ public class LazyCbz extends LazyZip implements Book {
     }
 
     @Override
+    public byte[] pageImage(int page_num) throws Exception {
+        if (page_num < 0 || page_num >= pages.size()) {
+            return null;
+        }
+        return load_file(pages.get(page_num));
+    }
+
+    @Override
     public void prepare(int from, int to) {
         var files = new ArrayList<String>();
         for (int i = Math.max(0, from); i < Math.min(to, pages.size()); i++) {

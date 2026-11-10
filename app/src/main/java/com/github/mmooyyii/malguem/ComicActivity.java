@@ -36,10 +36,12 @@ public class ComicActivity extends AppCompatActivity {
     // 当前页的加载放到这个线程, 避免在 UI 线程上做网络 IO 造成 ANR
     private final ExecutorService loadExecutor = Executors.newSingleThreadExecutor();
 
-    private WebView ComicViewLeft;
-    private WebView ComicViewRight;
-    private SmoothScroller leftScroller;
-    private SmoothScroller rightScroller;
+    // 左右两栏. 每栏里有一个原生图片视图, 外加一个按需创建的 WebView (见 Pane)
+    private Pane left;
+    private Pane right;
+    // 当前接上下键的那一栏 (栏内滚到头会按阅读顺序换到另一栏)
+    private Pane active;
+    private int paneBg = 0xFFF5F0E6;
 
     private TextView pageView;
     private android.widget.ProgressBar pageLoading;
@@ -69,42 +71,9 @@ public class ComicActivity extends AppCompatActivity {
         pageView = findViewById(R.id.pageNumberTextView);
         pageLoading = findViewById(R.id.pageLoading);
         pageMask = findViewById(R.id.pageMask);
-        ComicViewLeft = findViewById(R.id.comicLeft);
-        leftScroller = new SmoothScroller(ComicViewLeft);
-        ComicViewRight = findViewById(R.id.comicRight);
-        rightScroller = new SmoothScroller(ComicViewRight);
-        var webSettings = ComicViewLeft.getSettings();
-        webSettings.setLoadWithOverviewMode(true);
-        webSettings.setAllowFileAccess(true);
-        webSettings.setAllowContentAccess(true);
-        webSettings.setUseWideViewPort(true);
-        webSettings = ComicViewRight.getSettings();
-        webSettings.setLoadWithOverviewMode(true);
-        webSettings.setAllowFileAccess(true);
-        webSettings.setAllowContentAccess(true);
-        webSettings.setUseWideViewPort(true);
-        // 先读栏滚到底 -> 焦点切到后读栏; 后读栏滚回顶 -> 焦点切回先读栏 (rtl 时先读栏是右栏; 单页模式没有第二栏)
-        // (canScrollVertically 比 contentHeight*scale 的算术判断可靠)
-        ComicViewLeft.setOnScrollChangeListener((v, scrollX, scrollY, oldScrollX, oldScrollY) -> {
-            if (single) {
-                return;
-            }
-            if (!rtl && scrollY > oldScrollY && !v.canScrollVertically(1)) {
-                ComicViewRight.requestFocus();
-            } else if (rtl && scrollY < oldScrollY && !v.canScrollVertically(-1)) {
-                ComicViewRight.requestFocus();
-            }
-        });
-        ComicViewRight.setOnScrollChangeListener((v, scrollX, scrollY, oldScrollX, oldScrollY) -> {
-            if (single) {
-                return;
-            }
-            if (!rtl && scrollY < oldScrollY && !v.canScrollVertically(-1)) {
-                ComicViewLeft.requestFocus();
-            } else if (rtl && scrollY > oldScrollY && !v.canScrollVertically(1)) {
-                ComicViewLeft.requestFocus();
-            }
-        });
+        left = new Pane(findViewById(R.id.comicLeft));
+        right = new Pane(findViewById(R.id.comicRight));
+        active = left;
         var intent = getIntent();
         resource_id = intent.getIntExtra("resource_id", 1);
         book_uri = intent.getStringExtra("book_uri");
@@ -153,56 +122,162 @@ public class ComicActivity extends AppCompatActivity {
     protected void onDestroy() {
         executor.shutdownNow();
         loadExecutor.shutdownNow();
-        // 先停动画再销毁 WebView, 避免动画回调摸已销毁的 view
-        leftScroller.cancel();
-        rightScroller.cancel();
-        // 规范销毁 WebView 以释放其 native 内存 (取代原来独立进程+killProcess 的做法)
-        destroyWebView(ComicViewLeft);
-        destroyWebView(ComicViewRight);
+        // 先停动画再销毁视图, 避免动画回调摸已销毁的 view
+        left.destroy();
+        right.destroy();
         super.onDestroy();
     }
 
-    private void destroyWebView(WebView view) {
-        if (view == null) {
+    // 一栏 = 一个原生图片视图 + 一个按需创建的 WebView, 同一时刻只露一个.
+    // 纯图片的页 (cbz / OPDS 页流) 解码成位图走原生视图; html 页 (epub) 和原生解不了的图走 WebView.
+    // WebView 第一次用到才建: 整本都是图片的书全程不会创建它, 省掉两个 WebView 加渲染进程的内存
+    private final class Pane {
+        final ViewGroup box;
+        final PageImageView image;
+        final SmoothScroller imageScroller;
+        WebView web;
+        SmoothScroller webScroller;
+        boolean showingImage = true;
+
+        Pane(ViewGroup box) {
+            this.box = box;
+            image = new PageImageView(ComicActivity.this);
+            box.addView(image, new ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            imageScroller = new SmoothScroller(image, image::maxScrollY);
+            image.setOnScrollChangeListener((v, x, y, oldX, oldY) -> onPaneScrolled(this, v, y, oldY));
+        }
+
+        WebView web() {
+            if (web == null) {
+                web = new WebView(ComicActivity.this);
+                var webSettings = web.getSettings();
+                webSettings.setLoadWithOverviewMode(true);
+                webSettings.setAllowFileAccess(true);
+                webSettings.setAllowContentAccess(true);
+                webSettings.setUseWideViewPort(true);
+                web.setBackgroundColor(paneBg);
+                web.setOnScrollChangeListener((v, x, y, oldX, oldY) -> onPaneScrolled(this, v, y, oldY));
+                box.addView(web, 0, new ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+                webScroller = new SmoothScroller(web);
+            }
+            return web;
+        }
+
+        // 当前露出来的那个视图, 滚动/焦点都对它操作
+        View view() {
+            return showingImage ? image : web;
+        }
+
+        SmoothScroller scroller() {
+            return showingImage ? imageScroller : webScroller;
+        }
+
+        // bmp 为 null 就是把这一栏清空
+        void showImage(android.graphics.Bitmap bmp) {
+            showingImage = true;
+            image.setPage(bmp, layout.fit);
+            image.setVisibility(View.VISIBLE);
+            if (web != null) {
+                web.setVisibility(View.INVISIBLE);
+            }
+        }
+
+        void showWeb() {
+            web().setVisibility(View.VISIBLE);
+            showingImage = false;
+            image.setVisibility(View.GONE);
+            image.setPage(null, layout.fit);
+        }
+
+        void cancel() {
+            imageScroller.cancel();
+            if (webScroller != null) {
+                webScroller.cancel();
+            }
+        }
+
+        void stopCruise() {
+            imageScroller.stopCruise();
+            if (webScroller != null) {
+                webScroller.stopCruise();
+            }
+        }
+
+        void setBackground(int bg) {
+            image.setBackgroundColor(bg);
+            if (web != null) {
+                web.setBackgroundColor(bg);
+            }
+        }
+
+        void destroy() {
+            cancel();
+            image.setPage(null, layout.fit);
+            if (web == null) {
+                return;
+            }
+            // 规范销毁 WebView 以释放其 native 内存 (取代原来独立进程+killProcess 的做法)
+            box.removeView(web);
+            web.stopLoading();
+            web.loadUrl("about:blank");
+            web.removeAllViews();
+            web.destroy();
+            web = null;
+        }
+    }
+
+    private void setActive(Pane pane) {
+        active = pane;
+        pane.view().requestFocus();
+    }
+
+    // 先读栏滚到底 -> 换到后读栏; 后读栏滚回顶 -> 换回先读栏 (rtl 时先读栏是右栏; 单页模式没有第二栏)
+    // (canScrollVertically 比 contentHeight*scale 的算术判断可靠)
+    private void onPaneScrolled(Pane pane, View v, int scrollY, int oldScrollY) {
+        if (single || v != pane.view()) {
             return;
         }
-        var parent = view.getParent();
-        if (parent instanceof ViewGroup) {
-            ((ViewGroup) parent).removeView(view);
+        var first = rtl ? right : left;
+        var second = rtl ? left : right;
+        if (pane == first && scrollY > oldScrollY && !v.canScrollVertically(1)) {
+            setActive(second);
+        } else if (pane == second && scrollY < oldScrollY && !v.canScrollVertically(-1)) {
+            setActive(first);
         }
-        view.stopLoading();
-        view.loadUrl("about:blank");
-        view.removeAllViews();
-        view.destroy();
+    }
+
+    // 外边距与半个中缝 (px), 随布局配置的"边距"档位变
+    private int[] margins() {
+        float d = getResources().getDisplayMetrics().density;
+        if (layout.margin == 0) {
+            return new int[]{(int) (8 * d), (int) (4 * d)};
+        }
+        if (layout.margin == 2) {
+            return new int[]{(int) (48 * d), (int) (32 * d)};
+        }
+        return new int[]{(int) (24 * d), (int) (12 * d)};
     }
 
     // 应用布局配置: 边距/背景/页码可见性 (适配方式与错位在渲染时生效); 打开成功与配置变更时调用
     private void applyLayout() {
-        float d = getResources().getDisplayMetrics().density;
-        final int outer;
-        final int gap; // 半个中缝
-        if (layout.margin == 0) {
-            outer = (int) (8 * d);
-            gap = (int) (4 * d);
-        } else if (layout.margin == 2) {
-            outer = (int) (48 * d);
-            gap = (int) (32 * d);
-        } else {
-            outer = (int) (24 * d);
-            gap = (int) (12 * d);
-        }
-        var lp = (ViewGroup.MarginLayoutParams) ComicViewLeft.getLayoutParams();
+        var m = margins();
+        final int outer = m[0];
+        final int gap = m[1]; // 半个中缝
+        var lp = (ViewGroup.MarginLayoutParams) left.box.getLayoutParams();
         lp.setMarginStart(outer);
         lp.setMarginEnd(single ? outer : gap);
-        ComicViewLeft.setLayoutParams(lp);
-        var rp = (ViewGroup.MarginLayoutParams) ComicViewRight.getLayoutParams();
+        left.box.setLayoutParams(lp);
+        var rp = (ViewGroup.MarginLayoutParams) right.box.getLayoutParams();
         rp.setMarginStart(gap);
         rp.setMarginEnd(outer);
-        ComicViewRight.setLayoutParams(rp);
+        right.box.setLayoutParams(rp);
         int bg = layout.bg == 2 ? 0xFF000000 : layout.bg == 1 ? 0xFF1E1E1E : 0xFFF5F0E6;
+        paneBg = bg;
         findViewById(R.id.comicRoot).setBackgroundColor(bg);
-        ComicViewLeft.setBackgroundColor(bg);
-        ComicViewRight.setBackgroundColor(bg);
+        left.setBackground(bg);
+        right.setBackground(bg);
         // 遮罩必须和背景同色, 不然揭开那一下会看见色块
         pageMask.setBackgroundColor(bg);
         pageView.setVisibility(layout.showPage ? View.VISIBLE : View.GONE);
@@ -260,15 +335,28 @@ public class ComicActivity extends AppCompatActivity {
         view.loadDataWithBaseURL("file:///android_asset/", html, "text/html", "UTF-8", null);
     }
 
-    // 末尾凑不满一屏两页时清空后读栏; 清空同样是一次渲染, 也得等它就绪再揭遮罩
-    private void clear_page(WebView view, Runnable onReady) {
-        view.setWebViewClient(new WebViewClient() {
-            @Override
-            public void onPageCommitVisible(WebView view, String url) {
-                onReady.run();
-            }
-        });
-        view.loadDataWithBaseURL(null, "", "text/html", "UTF-8", null);
+    // 把一页放进一栏: 有位图走原生视图 (同步换上, 不用等), 否则有 html 走 WebView (异步, 记进 pendingRender),
+    // 都没有 (末尾凑不满一屏两页) 就清空这一栏避免残留上一页
+    private void render(Pane pane, android.graphics.Bitmap bmp, String html, int gen) {
+        if (bmp == null && html != null) {
+            pendingRender++;
+            pane.showWeb();
+            show_new_page(pane.web(), html, () -> onRendered(gen));
+        } else {
+            pane.showImage(bmp);
+        }
+    }
+
+    // 后台线程: 这一页能原生显示就解成位图, 不能就返回 null (调用方改用 html + WebView)
+    private android.graphics.Bitmap decodePage(int page, int total, int paneW, int paneH, int fit) {
+        if (page >= total) {
+            return null;
+        }
+        try {
+            return PageImageView.decode(epub_book.pageImage(page), paneW, paneH, fit);
+        } catch (Exception | OutOfMemoryError e) {
+            return null;
+        }
     }
 
     // 一栏渲染就绪; 都到齐才揭遮罩. gen 对不上说明是上一页的迟到回调, 直接丢掉
@@ -298,22 +386,21 @@ public class ComicActivity extends AppCompatActivity {
         // 上下键: 短按平滑滚一屏, 长按匀速巡航, 松手滑停; 栏内到头再按则切到另一栏
         if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN || keyCode == KeyEvent.KEYCODE_DPAD_UP) {
             int dir = keyCode == KeyEvent.KEYCODE_DPAD_DOWN ? 1 : -1;
-            var focused = (!single && ComicViewRight.hasFocus()) ? ComicViewRight : ComicViewLeft;
-            var scroller = focused == ComicViewRight ? rightScroller : leftScroller;
+            var pane = (!single && active == right) ? right : left;
             if (action == KeyEvent.ACTION_DOWN) {
                 if (event.getRepeatCount() == 0) {
-                    if (focused.canScrollVertically(dir)) {
-                        scroller.pageScroll(dir);
+                    if (pane.view().canScrollVertically(dir)) {
+                        pane.scroller().pageScroll(dir);
                     } else {
-                        switchColumn(focused, dir);
+                        switchColumn(pane, dir);
                     }
                 } else {
-                    scroller.startCruise(dir);
+                    pane.scroller().startCruise(dir);
                 }
             } else if (action == KeyEvent.ACTION_UP) {
-                // 长按期间焦点可能已被滚动监听切到另一栏, 两个都停
-                leftScroller.stopCruise();
-                rightScroller.stopCruise();
+                // 长按期间可能已被滚动监听换到另一栏, 两个都停
+                left.stopCruise();
+                right.stopCruise();
             }
             return true;
         }
@@ -334,16 +421,16 @@ public class ComicActivity extends AppCompatActivity {
     }
 
     // 栏内滚到头再按方向键: 按阅读顺序切到另一栏 (rtl 时先读栏是右栏); 单页模式没有第二栏
-    private void switchColumn(WebView focused, int dir) {
+    private void switchColumn(Pane focused, int dir) {
         if (single) {
             return;
         }
-        var first = rtl ? ComicViewRight : ComicViewLeft;
-        var second = rtl ? ComicViewLeft : ComicViewRight;
+        var first = rtl ? right : left;
+        var second = rtl ? left : right;
         if (dir > 0 && focused == first) {
-            second.requestFocus();
+            setActive(second);
         } else if (dir < 0 && focused == second) {
-            first.requestFocus();
+            setActive(first);
         }
     }
 
@@ -505,63 +592,73 @@ public class ComicActivity extends AppCompatActivity {
         final boolean two = !single && !lonelyCover;
         final int secondPage = firstPage + 1;
         // 翻页时停掉栏内滚动动画, 别和新页渲染打架
-        leftScroller.cancel();
-        rightScroller.cancel();
+        left.cancel();
+        right.cancel();
         // 页面图片要从网络拉时会卡一下, 转个圈让人知道在加载 (调用方都在主线程)
         pageLoading.setVisibility(View.VISIBLE);
         // 丢弃还在排队的过时预取区间, 把带宽让给当前页 (预取和当前页共享 WebDAV 连接池,
         // 快速翻页时排队的旧预取会让当前页请求等在后面); 正在执行的那个没法打断, 至多滞后一个
         taskQueue.clear();
+        // 一栏的显示尺寸, 解码时按它降采样. 自己算而不是量视图: 单页/双栏切换要到下面换内容时才生效,
+        // 这会儿量到的还是切换前的宽度
+        View root = findViewById(R.id.comicRoot);
+        var dm = getResources().getDisplayMetrics();
+        int rootW = root.getWidth() > 0 ? root.getWidth() : dm.widthPixels;
+        final int paneH = root.getHeight() > 0 ? root.getHeight() : dm.heightPixels;
+        var m = margins();
+        final int paneW = Math.max(1, single ? rootW - 2 * m[0] : (rootW - 2 * m[0] - 2 * m[1]) / 2);
+        final int fit = layout.fit;
         loadExecutor.execute(() -> {
             try {
                 epub_book.prepare(firstPage, Math.min(firstPage + (two ? 2 : 1), total));
             } catch (Exception ignore) {
             }
-            final String firstHtml = firstPage < total ? epub_book.page(firstPage) : null;
-            final String secondHtml = two && secondPage < total ? epub_book.page(secondPage) : null;
+            // 能原生显示的页解成位图; 解不了的 (epub 的 html 页, 动图, 超长图...) 拿 html 交给 WebView
+            final var firstBmp = decodePage(firstPage, total, paneW, paneH, fit);
+            final var secondBmp = two ? decodePage(secondPage, total, paneW, paneH, fit) : null;
+            final String firstHtml = firstBmp == null && firstPage < total ? epub_book.page(firstPage) : null;
+            final String secondHtml = two && secondBmp == null && secondPage < total ? epub_book.page(secondPage) : null;
             runOnUiThread(() -> {
                 if (isDestroyed()) {
+                    if (firstBmp != null) {
+                        firstBmp.recycle();
+                    }
+                    if (secondBmp != null) {
+                        secondBmp.recycle();
+                    }
                     return;
                 }
                 pageLoading.setVisibility(View.GONE);
-                // 先盖遮罩再换内容: 两栏各自渲染, 不遮会看到一边先换一边后换, 像多翻了一页
                 final int gen = ++pageGeneration;
-                pageMask.setVisibility(View.VISIBLE);
+                pendingRender = 0;
                 if (single) {
                     // 单页模式: 右栏隐藏, 左栏占满整屏
-                    ComicViewRight.setVisibility(View.GONE);
-                    pendingRender = 1;
-                    if (firstHtml != null) {
-                        show_new_page(ComicViewLeft, firstHtml, () -> onRendered(gen));
-                    } else {
-                        onRendered(gen); // 没内容也要消计数, 否则遮罩揭不掉
-                    }
-                    ComicViewLeft.requestFocus();
+                    right.box.setVisibility(View.GONE);
+                    render(left, firstBmp, firstHtml, gen);
+                    setActive(left);
                 } else {
-                    ComicViewRight.setVisibility(View.VISIBLE);
+                    right.box.setVisibility(View.VISIBLE);
                     // 阅读顺序里的第一页: 常规放左栏, rtl(日漫) 放右栏
-                    var firstView = rtl ? ComicViewRight : ComicViewLeft;
-                    var secondView = rtl ? ComicViewLeft : ComicViewRight;
-                    pendingRender = 2;
-                    if (firstHtml != null) {
-                        show_new_page(firstView, firstHtml, () -> onRendered(gen));
-                    } else {
-                        onRendered(gen);
-                    }
-                    if (secondHtml != null) {
-                        show_new_page(secondView, secondHtml, () -> onRendered(gen));
-                    } else {
-                        // 末尾凑不满一屏两页时, 后读栏清空避免残留上一页
-                        clear_page(secondView, () -> onRendered(gen));
-                    }
-                    firstView.requestFocus();
+                    var firstPane = rtl ? right : left;
+                    var secondPane = rtl ? left : right;
+                    render(firstPane, firstBmp, firstHtml, gen);
+                    render(secondPane, secondBmp, secondHtml, gen);
+                    setActive(firstPane);
                 }
-                // 兜底: 渲染回调万一不来 (渲染进程异常等), 别让遮罩一直盖着整屏
-                pageMask.postDelayed(() -> {
-                    if (gen == pageGeneration) {
-                        pageMask.setVisibility(View.GONE);
-                    }
-                }, 1500);
+                if (pendingRender > 0) {
+                    // 有栏走 WebView: 它是异步渲染, 两栏完成时刻对不齐, 不遮会看到一边先换一边后换,
+                    // 像多翻了一页. 盖住等到齐再揭 (loadData 也是异步的, 这里盖上赶得及)
+                    pageMask.setVisibility(View.VISIBLE);
+                    // 兜底: 渲染回调万一不来 (渲染进程异常等), 别让遮罩一直盖着整屏
+                    pageMask.postDelayed(() -> {
+                        if (gen == pageGeneration) {
+                            pageMask.setVisibility(View.GONE);
+                        }
+                    }, 1500);
+                } else {
+                    // 两栏都是位图, 同一帧里一起换上, 用不着遮罩
+                    pageMask.setVisibility(View.GONE);
+                }
                 pageView.setText(getString(R.string.page, firstPage + 1, total));
                 try {
                     // 漫画一页一张大图, 预取窗口 16 页 (慢链路上带宽闲着也是闲着, 挖深些抗快翻);

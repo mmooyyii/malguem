@@ -14,6 +14,12 @@ public interface Book {
 
     String GetMediaType(String filename);
 
+    // 这一页如果只是一张图, 返回图片字节, ComicActivity 直接解码成位图显示, 不经 WebView;
+    // 返回 null 表示这页是 html (epub), 走 page() + WebView
+    default byte[] pageImage(int page) throws Exception {
+        return null;
+    }
+
     // 封面图片字节, 没有封面返回 null
     byte[] cover() throws Exception;
 

@@ -5,14 +5,14 @@
     android:layout_height="match_parent"
     android:background="@color/paper">
 
-    <!-- 左右 WebView 的水平布局 -->
+    <!-- 左右两栏 -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:orientation="horizontal">
 
-        <!-- 左边的 WebView -->
-        <WebView
+        <!-- 左栏: 里面的视图由 ComicActivity.Pane 在代码里放 (原生图片视图 + 按需创建的 WebView) -->
+        <FrameLayout
             android:id="@+id/comicLeft"
             android:layout_width="0dp"
             android:layout_height="match_parent"
@@ -20,8 +20,8 @@
             android:layout_marginEnd="40dp"
             android:layout_weight="1" />
 
-        <!-- 右边的 WebView -->
-        <WebView
+        <!-- 右栏 -->
+        <FrameLayout
             android:id="@+id/comicRight"
             android:layout_width="0dp"
             android:layout_height="match_parent"

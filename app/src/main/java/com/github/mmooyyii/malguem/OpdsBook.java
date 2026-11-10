@@ -74,11 +74,23 @@ public class OpdsBook implements Book {
     }
 
     @Override
+    public byte[] pageImage(int page_num) throws Exception {
+        if (page_num < 0 || page_num >= stream.count) {
+            return null;
+        }
+        return pageBytes(page_num);
+    }
+
+    @Override
     public byte[] GetResource(String filename) throws Exception {
         var index = pageIndexOf(filename);
         if (index < 0) {
             throw new IllegalArgumentException("不是页面请求: " + filename);
         }
+        return pageBytes(index);
+    }
+
+    private byte[] pageBytes(int index) throws Exception {
         var hit = cache.get(index);
         if (hit != null) {
             return hit;
