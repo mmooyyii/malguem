@@ -113,11 +113,11 @@ public class SmbResource implements ResourceInterface {
                 if (off < 0) {
                     off = 0;
                 }
-                int size = slice.size == null ? (int) (len - off) : slice.size;
+                long size = slice.size == null ? len - off : slice.size;
                 if (off + size > len) {
-                    size = (int) (len - off); // 越界读则截到文件尾
+                    size = len - off; // 越界读则截到文件尾
                 }
-                byte[] buf = new byte[Math.max(0, size)];
+                byte[] buf = new byte[Math.toIntExact(Math.max(0, size))];
                 raf.seek(off);
                 raf.readFully(buf);
                 out.put(slice, buf);

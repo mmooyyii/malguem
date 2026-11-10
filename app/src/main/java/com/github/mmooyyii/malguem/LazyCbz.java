@@ -138,8 +138,8 @@ public class LazyCbz extends LazyZip implements Book {
     static class CbzIndex {
         int v;
         String kind; // "cbz", 和 epub 索引共用一张表, 靠它区分
-        Integer cd_off;
-        Integer cd_size;
+        Long cd_off;
+        Long cd_size;
         List<String> pages;
         List<LazyEpub.IndexEntry> entries;
     }

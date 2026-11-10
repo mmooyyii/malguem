@@ -120,8 +120,8 @@ public class LazyEpub extends LazyZip implements Book {
         String opf;
         String cover;
         String title;
-        Integer cd_off;
-        Integer cd_size;
+        Long cd_off;
+        Long cd_size;
         List<String> spine;
         List<TocItem> toc;
         HashMap<String, String> types;

@@ -61,6 +61,11 @@ JAVA_HOME=/opt/homebrew/opt/openjdk@21 ANDROID_HOME=$HOME/Library/Android/sdk ./
   `LazyEpub` 在其上按 opf 解释包内容, `LazyCbz` 把图片按文件名自然序当页 (page2 在 page10 前), 每页一张图, 用 `cbz-page/页码.ext` 引用避开文件名编码问题
 - cbz 只有漫画模式 (没有文字流), 切小说模式的入口在 ComicActivity 菜单与 MainActivity 长按菜单里都禁掉了
 - 两种格式的索引共用 epub_index 表: epub 索引是 `{"v":2,...}`, cbz 是 `{"v":1,"kind":"cbz",...}`, 靠 kind 区分
+- zip 偏移量全程用 long (`Slice.offset` 是 Long), `LazyZip` 认 Zip64 (EOCD 定位器 → Zip64 EOCD 记录 → 条目的 0x0001 扩展字段),
+  2GB 以上的包和 65535 条目以上的包都能读. 单个条目仍受 byte[] 限制 (2GB), 漫画图片碰不到.
+  **坑**: Python zipfile 过 2GB 就写 Zip64 记录但 EOCD 里填的还是真值, 所以"字段是不是 F"不能当有没有 Zip64 的判据, 看定位器在不在
+- WebDAV 的路径一律用 `HttpUrl.addPathSegment` 逐段编码 (`resolve`), 别拼字符串: 文件名里的 `#` `?` `%` 会被当成 URL 语法.
+  PROPFIND 响应用 `XmlPullParser` 按本地名解析, 不认前缀 (Nextcloud 是 `d:`, Apache/alist 是 `D:`), 目录以 `<collection/>` 为准
 - `WebdavResource` 处理 multipart range 响应; 注意服务器可能合并相邻 range (RFC 7233),
   分段必须按覆盖关系分配 (`assignParts`), 不能按 offset 精确配对
 - OPDS 漫画不走整本随机读, 走服务端页流 (OPDS-PSE): feed 的 entry 里给了 `pse:count` 和带 {pageNumber}

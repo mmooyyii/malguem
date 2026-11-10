@@ -254,33 +254,38 @@ public class Database {
             return output;
         }
 
+        // 分批查: 老版本 SQLite (Android 11 及以下) 一条语句最多 999 个 ? 占位符,
+        // 一个目录里的书超过这个数就直接抛 "too many SQL variables"
+        private static final int IN_LIST_BATCH = 500;
+
         public HashMap<String, ListItem> get_view_types(int resource_id, List<String> paths) {
             var output = new HashMap<String, ListItem>();
-            if (paths.isEmpty()) {
-                return output;
-            }
             var db = getReadableDatabase();
-            paths.add(String.valueOf(resource_id));
-            var cursor = db.query("epub",
-                    new String[]{"path", "view_type", "total_page", "current_page"}, "path in " + make_in_list(paths.size() - 1) + " and resource_id=?",
-                    paths.toArray(new String[0]), null, null, null);
-            while (cursor.moveToNext()) {
-                var path = cursor.getString(cursor.getColumnIndexOrThrow("path"));
-                var view_type = cursor.getInt(cursor.getColumnIndexOrThrow("view_type"));
-                var current_page = cursor.getInt(cursor.getColumnIndexOrThrow("current_page"));
-                var total_page = cursor.getInt(cursor.getColumnIndexOrThrow("total_page"));
-                var item = new ListItem();
-                item.name = path;
-                item.read_to_page = current_page;
-                item.total_page = total_page;
-                if (view_type == 0) {
-                    item.view_type = ListItem.ViewType.Comic;
-                } else {
-                    item.view_type = ListItem.ViewType.Novel;
+            for (int from = 0; from < paths.size(); from += IN_LIST_BATCH) {
+                var batch = paths.subList(from, Math.min(paths.size(), from + IN_LIST_BATCH));
+                var args = new ArrayList<>(batch);
+                args.add(String.valueOf(resource_id));
+                var cursor = db.query("epub",
+                        new String[]{"path", "view_type", "total_page", "current_page"}, "path in " + make_in_list(batch.size()) + " and resource_id=?",
+                        args.toArray(new String[0]), null, null, null);
+                while (cursor.moveToNext()) {
+                    var path = cursor.getString(cursor.getColumnIndexOrThrow("path"));
+                    var view_type = cursor.getInt(cursor.getColumnIndexOrThrow("view_type"));
+                    var current_page = cursor.getInt(cursor.getColumnIndexOrThrow("current_page"));
+                    var total_page = cursor.getInt(cursor.getColumnIndexOrThrow("total_page"));
+                    var item = new ListItem();
+                    item.name = path;
+                    item.read_to_page = current_page;
+                    item.total_page = total_page;
+                    if (view_type == 0) {
+                        item.view_type = ListItem.ViewType.Comic;
+                    } else {
+                        item.view_type = ListItem.ViewType.Novel;
+                    }
+                    output.put(path, item);
                 }
-                output.put(path, item);
+                cursor.close();
             }
-            cursor.close();
             return output;
         }
 

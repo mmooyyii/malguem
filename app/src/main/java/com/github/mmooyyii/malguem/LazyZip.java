@@ -22,6 +22,8 @@ public abstract class LazyZip {
     private static final int EOCD_SIGNATURE = 0x06054b50;
     private static final int CENTRAL_DIR_SIGNATURE = 0x02014b50;
     private static final int LOCAL_HEADER_SIGNATURE = 0x04034b50;
+    private static final long ZIP64_EOCD_SIGNATURE = 0x06064b50L;
+    private static final long ZIP64_LOCATOR_SIGNATURE = 0x07064b50L;
     private static final int TAIL_SIZE = 512 * 1024; // 首次读取的尾部大小, 尽量一次拿到 EOCD + 整个中央目录
     private static final int HEADER_SLACK = 512;      // 单文件一次读回时本地头长度的冗余上界
 
@@ -31,10 +33,10 @@ public abstract class LazyZip {
     final ConcurrentHashMap<String, CentralDirEntry> zip_dir = new ConcurrentHashMap<>(); // name -> (offset,size)
     // 全部条目本地头偏移的有序数组: 相邻条目的偏移差就是该条目 [本地头+数据] 的精确长度, 批量读时无需先取头再取数据
     private long[] sortedOffsets = new long[0];
-    private int eocdIdxInTail; // EOCD 签名在 tail 缓冲中的下标
+    private int cdEndIdxInTail; // 中央目录结束处在 tail 缓冲中的下标 (EOCD 或 Zip64 EOCD 记录的起点), -1 表示不在 tail 里
 
-    Integer centralDirOffset;
-    Integer centralDirSize;
+    Long centralDirOffset;
+    Long centralDirSize;
 
     // name -> 解压后的字节, 带容量上限的 LRU, 防止长时间阅读时无限增长导致 OOM.
     // 上限取 256MB 与 堆上限一半 的较小值: 大预取窗口需要更大的缓存, 但低内存盒子不能被撑爆
@@ -53,65 +55,138 @@ public abstract class LazyZip {
     protected void readCentralDirectory() throws Exception {
         // 一次读取较大的文件尾部, 通常同时包含 EOCD 和整个中央目录 (也覆盖 ZIP 注释), 省掉一轮往返
         var slice = new Slice();
-        slice.offset = -TAIL_SIZE;
+        slice.offset = (long) -TAIL_SIZE;
         byte[] tail = file.open(uri, slice);
         if (!locateCentralDir(tail)) {
             throw new IllegalArgumentException("EOCD signature not found");
         }
-        // 中央目录紧邻 EOCD 之前, 若已落在 tail 内(校验签名)则直接解析, 否则再单独请求
-        int cdStart = eocdIdxInTail - centralDirSize;
-        boolean cdInTail = cdStart >= 0
-                && ByteBuffer.wrap(tail, cdStart, 4).order(ByteOrder.LITTLE_ENDIAN).getInt() == CENTRAL_DIR_SIGNATURE;
+        // 中央目录紧邻 EOCD (Zip64 时是 Zip64 EOCD 记录) 之前, 若已落在 tail 内(校验签名)则直接解析, 否则再单独请求
+        long cdStart = cdEndIdxInTail - centralDirSize;
+        boolean cdInTail = cdEndIdxInTail >= 0 && cdStart >= 0
+                && u32(tail, (int) cdStart) == (CENTRAL_DIR_SIGNATURE & 0xFFFFFFFFL);
         if (cdInTail) {
-            parseCentralDirectory(Arrays.copyOfRange(tail, cdStart, eocdIdxInTail));
+            parseCentralDirectory(Arrays.copyOfRange(tail, (int) cdStart, cdEndIdxInTail));
         } else {
             var s = new Slice();
             s.offset = centralDirOffset;
-            s.size = centralDirSize;
+            s.size = Math.toIntExact(centralDirSize);
             parseCentralDirectory(file.open(uri, s));
         }
         buildSortedOffsets();
         // 不预取所有条目的本地头, 改为按需在 load 时惰性获取
     }
 
-    private boolean locateCentralDir(byte[] endBytes) {
+    private static long u32(byte[] b, int pos) {
+        return ByteBuffer.wrap(b, pos, 4).order(ByteOrder.LITTLE_ENDIAN).getInt() & 0xFFFFFFFFL;
+    }
+
+    private static long u64(byte[] b, int pos) {
+        return ByteBuffer.wrap(b, pos, 8).order(ByteOrder.LITTLE_ENDIAN).getLong();
+    }
+
+    private static int u16(byte[] b, int pos) {
+        return ByteBuffer.wrap(b, pos, 2).order(ByteOrder.LITTLE_ENDIAN).getShort() & 0xFFFF;
+    }
+
+    private boolean locateCentralDir(byte[] endBytes) throws Exception {
         // 检查最小长度（End of Central Directory的最小长度为22字节）
         if (endBytes == null || endBytes.length < 22) {
             return false;
         }
         // 从后往前搜索EOCD签名（处理ZIP注释可能存在的干扰）
         for (int i = endBytes.length - 22; i >= 0; i--) {
-            // 将4字节转换为int（小端序转换）
-            int signature = ByteBuffer.wrap(endBytes, i, 4).order(ByteOrder.LITTLE_ENDIAN).getInt();
-            if (signature == EOCD_SIGNATURE) {
-                centralDirSize = ByteBuffer.wrap(endBytes, i + 12, 4).order(ByteOrder.LITTLE_ENDIAN).getInt();
-                centralDirOffset = ByteBuffer.wrap(endBytes, i + 16, 4).order(ByteOrder.LITTLE_ENDIAN).getInt();
-                eocdIdxInTail = i;
-                return true;
+            if (u32(endBytes, i) != (EOCD_SIGNATURE & 0xFFFFFFFFL)) {
+                continue;
             }
+            // 32 位字段按无符号读: 2GB~4GB 的包偏移量最高位是 1, 当有符号读就成负数了
+            int entries = u16(endBytes, i + 10);
+            centralDirSize = u32(endBytes, i + 12);
+            centralDirOffset = u32(endBytes, i + 16);
+            cdEndIdxInTail = i;
+            // Zip64 (包超过 4GB 或条目超过 65535 个): EOCD 里对应字段填满 F, 真值在 Zip64 EOCD 记录里
+            // 有的打包工具 (Python zipfile) 过了 2GB 就写 Zip64 记录, 但 EOCD 里仍填真值:
+            // 这时字段不是 F, 可记录夹在中央目录和 EOCD 之间, 不认它就定位不到中央目录的结尾. 所以定位器在就读
+            boolean hasLocator = i >= 20 && u32(endBytes, i - 20) == ZIP64_LOCATOR_SIGNATURE;
+            if (hasLocator || entries == 0xFFFF || centralDirSize == 0xFFFFFFFFL || centralDirOffset == 0xFFFFFFFFL) {
+                readZip64Eocd(endBytes, i);
+            }
+            return true;
         }
         return false;
     }
 
+    // EOCD 前面紧挨着 20 字节的 Zip64 定位器, 里面是 Zip64 EOCD 记录的绝对偏移
+    private void readZip64Eocd(byte[] tail, int eocdIdx) throws Exception {
+        int loc = eocdIdx - 20;
+        if (loc < 0 || u32(tail, loc) != ZIP64_LOCATOR_SIGNATURE) {
+            throw new IllegalArgumentException("Zip64 locator not found");
+        }
+        long recordOffset = u64(tail, loc + 8);
+        // 记录通常正好贴在定位器前面 (定长 56 字节), 那它就在 tail 里; 不在就按绝对偏移单独取一次
+        int rec = loc - 56;
+        byte[] record;
+        int base;
+        if (rec >= 0 && u32(tail, rec) == ZIP64_EOCD_SIGNATURE) {
+            record = tail;
+            base = rec;
+            cdEndIdxInTail = rec;
+        } else {
+            var s = new Slice();
+            s.offset = recordOffset;
+            s.size = 56;
+            record = file.open(uri, s);
+            base = 0;
+            cdEndIdxInTail = -1; // 不知道中央目录在 tail 里的位置, 走单独请求
+            if (record == null || record.length < 56 || u32(record, 0) != ZIP64_EOCD_SIGNATURE) {
+                throw new IllegalArgumentException("Zip64 EOCD record not found");
+            }
+        }
+        centralDirSize = u64(record, base + 40);
+        centralDirOffset = u64(record, base + 48);
+    }
+
     private void parseCentralDirectory(byte[] centralDirData) {
         int position = 0;
-        while (position < centralDirData.length) {
+        while (position + 46 <= centralDirData.length) {
             // 校验中央目录条目签名
-            int signature = ByteBuffer.wrap(centralDirData, position, 4).order(ByteOrder.LITTLE_ENDIAN).getInt();
-            if (signature != CENTRAL_DIR_SIGNATURE) {
+            if (u32(centralDirData, position) != (CENTRAL_DIR_SIGNATURE & 0xFFFFFFFFL)) {
                 break;
             }
-            int compressionMethod = ByteBuffer.wrap(centralDirData, position + 10, 2).order(ByteOrder.LITTLE_ENDIAN).getShort();
-            long compressedSize = ByteBuffer.wrap(centralDirData, position + 20, 4).order(ByteOrder.LITTLE_ENDIAN).getInt() & 0xFFFFFFFFL;
-            long uncompressedSize = ByteBuffer.wrap(centralDirData, position + 24, 4).order(ByteOrder.LITTLE_ENDIAN).getInt() & 0xFFFFFFFFL;
+            int compressionMethod = u16(centralDirData, position + 10);
+            long compressedSize = u32(centralDirData, position + 20);
+            long uncompressedSize = u32(centralDirData, position + 24);
             // 解析文件名长度和扩展字段长度
-            int fileNameLength = ByteBuffer.wrap(centralDirData, position + 28, 2).order(ByteOrder.LITTLE_ENDIAN).getShort() & 0xFFFF;
-            int extraFieldLength = ByteBuffer.wrap(centralDirData, position + 30, 2).order(ByteOrder.LITTLE_ENDIAN).getShort() & 0xFFFF;
-            int fileCommentLength = ByteBuffer.wrap(centralDirData, position + 32, 2).order(ByteOrder.LITTLE_ENDIAN).getShort() & 0xFFFF;
+            int fileNameLength = u16(centralDirData, position + 28);
+            int extraFieldLength = u16(centralDirData, position + 30);
+            int fileCommentLength = u16(centralDirData, position + 32);
             // 解析本地文件头偏移量（关键字段）
-            long localHeaderOffset = ByteBuffer.wrap(centralDirData, position + 42, 4).order(ByteOrder.LITTLE_ENDIAN).getInt() & 0xFFFFFFFFL;
+            long localHeaderOffset = u32(centralDirData, position + 42);
             // 提取文件名（UTF-8编码处理）
             String fileName = new String(centralDirData, position + 46, fileNameLength);
+            // Zip64: 填满 F 的字段, 真值按 "原始大小, 压缩大小, 本地头偏移" 的固定顺序放在 0x0001 扩展字段里,
+            // 只有填满 F 的那几个才出现
+            int ex = position + 46 + fileNameLength;
+            int exEnd = Math.min(ex + extraFieldLength, centralDirData.length);
+            while (ex + 4 <= exEnd) {
+                int id = u16(centralDirData, ex);
+                int len = u16(centralDirData, ex + 2);
+                int p = ex + 4;
+                if (id == 0x0001) {
+                    if (uncompressedSize == 0xFFFFFFFFL && p + 8 <= exEnd) {
+                        uncompressedSize = u64(centralDirData, p);
+                        p += 8;
+                    }
+                    if (compressedSize == 0xFFFFFFFFL && p + 8 <= exEnd) {
+                        compressedSize = u64(centralDirData, p);
+                        p += 8;
+                    }
+                    if (localHeaderOffset == 0xFFFFFFFFL && p + 8 <= exEnd) {
+                        localHeaderOffset = u64(centralDirData, p);
+                    }
+                    break;
+                }
+                ex += 4 + len;
+            }
             // 构建条目对象
             CentralDirEntry entry = new CentralDirEntry(fileName, compressedSize, uncompressedSize, localHeaderOffset, compressionMethod, extraFieldLength);
             registerEntry(entry);
@@ -247,7 +322,7 @@ public abstract class LazyZip {
                 continue;
             }
             var s = new Slice();
-            s.offset = Math.toIntExact(entry.localHeaderOffset);
+            s.offset = entry.localHeaderOffset;
             s.size = Math.toIntExact(spanOf(entry));
             slices.add(s);
             sliceToFile.put(s, filename);
@@ -295,7 +370,7 @@ public abstract class LazyZip {
                 continue;
             }
             var s = new Slice();
-            s.offset = Math.toIntExact(entry.localHeaderOffset);
+            s.offset = entry.localHeaderOffset;
             s.size = 48; // 只需读到本地头的文件名/扩展字段长度字段
             headSlices.add(s);
             headToFile.put(s, filename);
@@ -314,7 +389,7 @@ public abstract class LazyZip {
                 continue;
             }
             var d = new Slice();
-            d.offset = Math.toIntExact(entry.localHeaderOffset + parseDataOffset(head));
+            d.offset = entry.localHeaderOffset + parseDataOffset(head);
             d.size = Math.toIntExact(entry.compressedSize);
             dataSlices.add(d);
             dataToFile.put(d, filename);

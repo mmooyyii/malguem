@@ -3,7 +3,7 @@ package com.github.mmooyyii.malguem;
 import java.util.Objects;
 
 public class Slice {
-    Integer offset;
+    Long offset; // 负数是后缀 range (从文件尾倒数); long 是为了 2GB 以上的包
     Integer size;
 
 

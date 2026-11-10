@@ -69,11 +69,11 @@ public class LocalResource implements ResourceInterface {
                 if (off < 0) {
                     off = 0;
                 }
-                int size = slice.size == null ? (int) (len - off) : slice.size;
+                long size = slice.size == null ? len - off : slice.size;
                 if (off + size > len) {
-                    size = (int) (len - off);
+                    size = len - off;
                 }
-                byte[] buf = new byte[Math.max(0, size)];
+                byte[] buf = new byte[Math.toIntExact(Math.max(0, size))];
                 raf.seek(off);
                 raf.readFully(buf);
                 out.put(slice, buf);

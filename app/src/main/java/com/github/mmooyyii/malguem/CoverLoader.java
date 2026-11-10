@@ -30,6 +30,7 @@ public class CoverLoader {
         return instance;
     }
 
+    private static final int KEY_LEN = 40; // SHA-1 的 hex 长度
     private static final int TARGET_W = 320; // 缩略图目标宽度(px), 封面无需原图那么大
 
     private final LruCache<String, Bitmap> memory;
@@ -53,6 +54,7 @@ public class CoverLoader {
         //noinspection ResultOfMethodCallIgnored
         diskDir.mkdirs();
         db = Database.getInstance(ctx).getDatabase();
+        pool.execute(this::dropLegacyFiles);
     }
 
     // namespace 用于区分不同服务器/账号 (同名路径不冲突); target 加载成功显示, 失败隐藏(露出兜底封面)
@@ -197,8 +199,34 @@ public class CoverLoader {
         }
     }
 
+    // SHA-1 而不是 String.hashCode: 32 位哈希在几千本书的库里就有可观的概率撞 key,
+    // 撞了就是一本书顶着别人的封面, 而且落了盘会一直错下去
     private String keyOf(String namespace, String uri) {
-        return Integer.toHexString((namespace + "|" + uri).hashCode());
+        try {
+            var digest = java.security.MessageDigest.getInstance("SHA-1")
+                    .digest((namespace + "|" + uri).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            var sb = new StringBuilder(KEY_LEN);
+            for (byte b : digest) {
+                sb.append(Character.forDigit((b >> 4) & 0xF, 16)).append(Character.forDigit(b & 0xF, 16));
+            }
+            return sb.toString();
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e); // SHA-1 是 Android 必带算法
+        }
+    }
+
+    // 旧版用 hashCode 的 hex (最多 8 位) 当文件名, 换成 SHA-1 后那些文件再也不会被读到, 清掉免得白占空间
+    private void dropLegacyFiles() {
+        File[] files = diskDir.listFiles();
+        if (files == null) {
+            return;
+        }
+        for (var f : files) {
+            if (f.getName().length() != KEY_LEN + ".jpg".length()) {
+                //noinspection ResultOfMethodCallIgnored
+                f.delete();
+            }
+        }
     }
 
     private File fileOf(String key) {

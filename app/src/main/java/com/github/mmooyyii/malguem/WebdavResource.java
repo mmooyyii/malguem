@@ -48,7 +48,7 @@ public class WebdavResource implements ResourceInterface {
 
 
     WebdavResource(String url, String username, String passwd) {
-        this.url = url;
+        this.url = url == null ? "" : url;
         this.username = username;
         this.password = passwd;
     }
@@ -62,46 +62,154 @@ public class WebdavResource implements ResourceInterface {
         return decoded.replace("fuck java can't url decode correctly", "+");
     }
 
-    private String make_dir_url(List<String> path) {
-        StringBuilder cur = new StringBuilder(url);
-        for (var p : path) {
-            cur.append("/").append(p);
+    // 基地址 + 逐段编码的路径. 不能直接拼字符串: 文件名里的 # ? % 会被当成 URL 语法
+    // ("第#01话.cbz" 的 # 之后整段被当 fragment 丢掉, 请求到的是另一个不存在的文件)
+    private HttpUrl resolve(List<String> segments) throws IOException {
+        var base = HttpUrl.parse(url);
+        if (base == null) {
+            throw new IOException("地址无效: " + url);
         }
-        return Objects.requireNonNull(HttpUrl.parse(cur.toString())).toString();
+        var b = base.newBuilder();
+        for (var seg : segments) {
+            if (!seg.isEmpty()) {
+                b.addPathSegment(seg);
+            }
+        }
+        return b.build();
+    }
+
+    // uri 是 "/目录/.../文件名" 形式的未编码路径; OPDS 借用本类时 url 为空, uri 就是服务端给的完整下载链接
+    private HttpUrl resolve(String uri) throws IOException {
+        if (url.isEmpty()) {
+            var abs = HttpUrl.parse(uri);
+            if (abs == null) {
+                throw new IOException("地址无效: " + uri);
+            }
+            return abs;
+        }
+        return resolve(Arrays.asList(uri.split("/")));
+    }
+
+    private static String stripSlash(String s) {
+        while (s.endsWith("/")) {
+            s = s.substring(0, s.length() - 1);
+        }
+        return s;
+    }
+
+    // href 可能是完整 URL 也可能只有路径, 统一取出解码后的路径
+    private static String hrefPath(String href) throws UnsupportedEncodingException {
+        var abs = HttpUrl.parse(href);
+        return url_decode(abs != null ? abs.encodedPath() : href);
+    }
+
+    // PROPFIND 响应里的一个 <response>
+    private static class DavEntry {
+        String href;
+        boolean collection;
+    }
+
+    // 按元素的本地名解析, 不管前缀: 各家服务器的 DAV: 命名空间前缀不一样
+    // (Apache/nginx/alist 用 D:, Nextcloud/ownCloud 用 d:, 还有不带前缀的), 认死 <D:href> 会把它们列成空目录.
+    // 只取 <response> 的直接子元素 href: <prop> 里的锁信息/principal 也可能带 href
+    private static List<DavEntry> parseMultistatus(String xml) throws Exception {
+        var out = new ArrayList<DavEntry>();
+        var parser = android.util.Xml.newPullParser();
+        parser.setFeature(org.xmlpull.v1.XmlPullParser.FEATURE_PROCESS_NAMESPACES, true);
+        parser.setInput(new java.io.StringReader(xml));
+        DavEntry cur = null;
+        int responseDepth = -1;
+        for (int ev = parser.getEventType(); ev != org.xmlpull.v1.XmlPullParser.END_DOCUMENT; ev = parser.next()) {
+            if (ev == org.xmlpull.v1.XmlPullParser.START_TAG) {
+                var name = parser.getName().toLowerCase();
+                if (name.equals("response")) {
+                    cur = new DavEntry();
+                    responseDepth = parser.getDepth();
+                } else if (cur != null && name.equals("href") && parser.getDepth() == responseDepth + 1) {
+                    cur.href = parser.nextText().trim();
+                } else if (cur != null && name.equals("collection")) {
+                    cur.collection = true;
+                }
+            } else if (ev == org.xmlpull.v1.XmlPullParser.END_TAG && cur != null
+                    && parser.getDepth() == responseDepth && parser.getName().equalsIgnoreCase("response")) {
+                if (cur.href != null && !cur.href.isEmpty()) {
+                    out.add(cur);
+                }
+                cur = null;
+            }
+        }
+        return out;
+    }
+
+    // 服务器吐出来的 XML 不合规 (未声明的前缀之类) 时的兜底: 正则抠 href, 目录只能靠结尾的 / 判断
+    private static final Pattern HREF_FALLBACK = Pattern.compile(
+            "<(?:[\\w.-]+:)?href[^>]*>(.*?)</(?:[\\w.-]+:)?href>", Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+
+    private static List<DavEntry> parseMultistatusLoosely(String xml) {
+        var out = new ArrayList<DavEntry>();
+        var matcher = HREF_FALLBACK.matcher(xml);
+        while (matcher.find()) {
+            var e = new DavEntry();
+            e.href = Objects.requireNonNull(matcher.group(1)).trim()
+                    .replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"")
+                    .replace("&apos;", "'").replace("&amp;", "&");
+            out.add(e);
+        }
+        return out;
     }
 
     @Override
     public List<ListItem> ls(int resource_id, List<String> path) throws Exception {
         var dirs = new ArrayList<ListItem>();
-        Request request = new Request.Builder().url(make_dir_url(path)).method("PROPFIND", null).addHeader("Depth", "1").addHeader("Authorization", Credentials.basic(username, password)).build();
-        // 进行解码操作
+        var dirUrl = resolve(path);
+        Request request = new Request.Builder().url(dirUrl).method("PROPFIND", null).addHeader("Depth", "1").addHeader("Authorization", Credentials.basic(username, password)).build();
         try (Response response = client.newCall(request).execute()) {
             if (!response.isSuccessful()) {
-                throw new HttpStatusException(response.code(), "ls " + make_dir_url(path));
+                throw new HttpStatusException(response.code(), "ls " + dirUrl);
             }
             if (response.code() == 207) {
                 assert response.body() != null;
                 String responseBody = response.body().string();
-                String regex = "<D:href>(.*?)</D:href>";
-                Pattern pattern = Pattern.compile(regex);
-                Matcher matcher = pattern.matcher(responseBody);
-                // 草, 为什么xml解不出来? 先用regex将就一下了.
-                var ignore = matcher.find(); // 第一个是当前目录去掉它, 虽然我不知道这是不是ub
-                while (matcher.find()) {
-                    String content = matcher.group(1);
-                    assert content != null;
-                    content = url_decode(content);
-                    var paths = content.split("/");
-                    if (content.endsWith("/")) {
-                        dirs.add(new ListItem(resource_id, paths[paths.length - 1], ListItem.FileType.Dir));
-                    } else if (Books.isBook(content)) {
-                        dirs.add(new ListItem(resource_id, paths[paths.length - 1], ListItem.FileType.Epub));
+                List<DavEntry> entries;
+                try {
+                    entries = parseMultistatus(responseBody);
+                } catch (Exception e) {
+                    entries = parseMultistatusLoosely(responseBody);
+                }
+                // 响应里有一条是当前目录自己, 要去掉. 按路径比对来找; 对不上
+                // (反向代理改了路径前缀之类) 就按惯例认为是第一条
+                var self = stripSlash(url_decode(dirUrl.encodedPath()));
+                int selfIdx = -1;
+                for (int i = 0; i < entries.size() && selfIdx < 0; i++) {
+                    if (stripSlash(hrefPath(entries.get(i).href)).equals(self)) {
+                        selfIdx = i;
+                    }
+                }
+                if (selfIdx < 0 && !entries.isEmpty()) {
+                    selfIdx = 0;
+                }
+                for (int i = 0; i < entries.size(); i++) {
+                    if (i == selfIdx) {
+                        continue;
+                    }
+                    var e = entries.get(i);
+                    var content = hrefPath(e.href);
+                    var name = stripSlash(content);
+                    name = name.substring(name.lastIndexOf('/') + 1);
+                    if (name.isEmpty()) {
+                        continue;
+                    }
+                    // 有的服务器目录的 href 不带结尾的 /, 以 resourcetype 里的 <collection/> 为准
+                    if (e.collection || content.endsWith("/")) {
+                        dirs.add(new ListItem(resource_id, name, ListItem.FileType.Dir));
+                    } else if (Books.isBook(name)) {
+                        dirs.add(new ListItem(resource_id, name, ListItem.FileType.Epub));
                     }
                 }
                 return dirs;
             }
         }
-        throw new IOException("http 请求失败, 打开目录" + make_dir_url(path));
+        throw new IOException("http 请求失败, 打开目录" + dirUrl);
     }
 
     @Override
@@ -167,7 +275,7 @@ public class WebdavResource implements ResourceInterface {
             return output;
         }
         var sorted = new ArrayList<>(slices);
-        sorted.sort(Comparator.comparingInt(a -> a.offset));
+        sorted.sort(Comparator.comparingLong(a -> a.offset));
         long target = (total + groups - 1) / groups;
         var cur = new ArrayList<Slice>();
         long acc = 0;
@@ -187,7 +295,8 @@ public class WebdavResource implements ResourceInterface {
     }
 
     private HashMap<Slice, byte[]> openOnce(String uri, List<Slice> slices) throws Exception {
-        var builder = new Request.Builder().url(url + uri).addHeader("Authorization", Credentials.basic(username, password));
+        var target = resolve(uri);
+        var builder = new Request.Builder().url(target).addHeader("Authorization", Credentials.basic(username, password));
         var sj = new StringJoiner(",");
         for (var slice : slices) {
             sj.add(slice.to_string());
@@ -196,7 +305,7 @@ public class WebdavResource implements ResourceInterface {
         var request = builder.build();
         try (Response response = client.newCall(request).execute()) {
             if (!response.isSuccessful()) {
-                throw new HttpStatusException(response.code(), "open " + url + uri);
+                throw new HttpStatusException(response.code(), "open " + target);
             }
             {
                 assert response.body() != null;
@@ -233,15 +342,15 @@ public class WebdavResource implements ResourceInterface {
         range_unsupported = true; // 之后不再做并行拆分, 避免多条连接各自拉全量
         var output = new HashMap<Slice, byte[]>();
         for (var slice : slices) {
-            int off = slice.offset;
+            long off = slice.offset;
             if (off < 0) {
                 off = bytes.length + off; // 后缀 range, 如 -22
             }
-            int size = slice.size == null ? bytes.length - off : slice.size;
-            int from = Math.max(0, off);
-            int to = Math.min(bytes.length, from + size);
+            long size = slice.size == null ? bytes.length - off : slice.size;
+            long from = Math.max(0, off);
+            long to = Math.min(bytes.length, from + size);
             if (from <= to) {
-                output.put(slice, Arrays.copyOfRange(bytes, from, to));
+                output.put(slice, Arrays.copyOfRange(bytes, (int) from, (int) to));
             }
         }
         return output;
@@ -346,11 +455,11 @@ public class WebdavResource implements ResourceInterface {
         // 定义正则表达式模式
         Matcher matcher = pattern_ranges.matcher(contentRange);
         if (matcher.find()) {
-            int start = Integer.parseInt(Objects.requireNonNull(matcher.group(1)));
-            int end = Integer.parseInt(Objects.requireNonNull(matcher.group(2)));
+            long start = Long.parseLong(Objects.requireNonNull(matcher.group(1)));
+            long end = Long.parseLong(Objects.requireNonNull(matcher.group(2)));
             var slice = new Slice();
             slice.offset = start;
-            slice.size = end - start + 1;
+            slice.size = Math.toIntExact(end - start + 1);
             return slice;
         }
         return null;
