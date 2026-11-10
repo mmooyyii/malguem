@@ -5,7 +5,6 @@ import android.content.Intent;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
-import android.util.Pair;
 import android.view.KeyEvent;
 import android.view.LayoutInflater;
 import android.view.View;
@@ -31,7 +30,37 @@ import java.util.concurrent.LinkedBlockingQueue;
 
 public class ComicActivity extends AppCompatActivity {
 
-    private final BlockingQueue<Pair<Integer, Integer>> taskQueue = new LinkedBlockingQueue<>();
+    // 预取任务: 把 [from, to) 的页面字节拉进缓存, 并把紧接着的那一屏 (前 decodeCount 页) 提前解码成位图
+    private static final class Prefetch {
+        final int from, to, decodeCount, paneW, paneH, fit;
+
+        Prefetch(int from, int to, int decodeCount, int paneW, int paneH, int fit) {
+            this.from = from;
+            this.to = to;
+            this.decodeCount = decodeCount;
+            this.paneW = paneW;
+            this.paneH = paneH;
+            this.fit = fit;
+        }
+    }
+
+    // 提前解码好的页. 位图只对解码时的栏尺寸和适配方式有效, 换了布局就不能用
+    private static final class Decoded {
+        final android.graphics.Bitmap bitmap;
+        final int paneW, paneH, fit;
+
+        Decoded(android.graphics.Bitmap bitmap, int paneW, int paneH, int fit) {
+            this.bitmap = bitmap;
+            this.paneW = paneW;
+            this.paneH = paneH;
+            this.fit = fit;
+        }
+    }
+
+    private final BlockingQueue<Prefetch> taskQueue = new LinkedBlockingQueue<>();
+    // 页码 -> 提前解码好的位图. 预取线程放, 翻页时加载线程取 (remove 是原子的, 取走即独占)
+    private final java.util.concurrent.ConcurrentHashMap<Integer, Decoded> predecoded =
+            new java.util.concurrent.ConcurrentHashMap<>();
     private final ExecutorService executor = Executors.newFixedThreadPool(1);
     // 当前页的加载放到这个线程, 避免在 UI 线程上做网络 IO 造成 ANR
     private final ExecutorService loadExecutor = Executors.newSingleThreadExecutor();
@@ -91,7 +120,23 @@ public class ComicActivity extends AppCompatActivity {
             try {
                 while (!Thread.currentThread().isInterrupted()) {  // 检查中断状态
                     var n = taskQueue.take();
-                    epub_book.prepare(n.first, n.second);
+                    try {
+                        // 先只拉下一屏并解码好 (往前翻最可能马上用到, 到时直接换位图), 再去拉剩下的预取窗口
+                        int next = Math.min(n.from + n.decodeCount, n.to);
+                        epub_book.prepare(n.from, next);
+                        for (int p = n.from; p < next; p++) {
+                            var bmp = PageImageView.decode(epub_book.pageImage(p), n.paneW, n.paneH, n.fit);
+                            if (bmp != null) {
+                                var old = predecoded.put(p, new Decoded(bmp, n.paneW, n.paneH, n.fit));
+                                if (old != null) {
+                                    old.bitmap.recycle();
+                                }
+                            }
+                        }
+                        epub_book.prepare(n.from, n.to);
+                    } catch (Exception | OutOfMemoryError ignore) {
+                        // 预取失败不算错, 翻到那页时还会正常加载
+                    }
                 }
             } catch (InterruptedException e) {
                 // 线程被中断时自动退出循环
@@ -125,6 +170,10 @@ public class ComicActivity extends AppCompatActivity {
         // 先停动画再销毁视图, 避免动画回调摸已销毁的 view
         left.destroy();
         right.destroy();
+        for (var d : predecoded.values()) {
+            d.bitmap.recycle();
+        }
+        predecoded.clear();
         super.onDestroy();
     }
 
@@ -351,6 +400,14 @@ public class ComicActivity extends AppCompatActivity {
     private android.graphics.Bitmap decodePage(int page, int total, int paneW, int paneH, int fit) {
         if (page >= total) {
             return null;
+        }
+        // 预取线程已经解好了就直接拿; 尺寸或适配方式对不上 (中途改过布局) 的作废
+        var ready = predecoded.remove(page);
+        if (ready != null) {
+            if (ready.paneW == paneW && ready.paneH == paneH && ready.fit == fit) {
+                return ready.bitmap;
+            }
+            ready.bitmap.recycle();
         }
         try {
             return PageImageView.decode(epub_book.pageImage(page), paneW, paneH, fit);
@@ -618,6 +675,13 @@ public class ComicActivity extends AppCompatActivity {
             final var secondBmp = two ? decodePage(secondPage, total, paneW, paneH, fit) : null;
             final String firstHtml = firstBmp == null && firstPage < total ? epub_book.page(firstPage) : null;
             final String secondHtml = two && secondBmp == null && secondPage < total ? epub_book.page(secondPage) : null;
+            // 剩下没用上的提前解码结果 (往回翻/跳页了) 清掉, 别攒着占内存
+            for (var key : predecoded.keySet()) {
+                var stale = predecoded.remove(key);
+                if (stale != null) {
+                    stale.bitmap.recycle();
+                }
+            }
             runOnUiThread(() -> {
                 if (isDestroyed()) {
                     if (firstBmp != null) {
@@ -663,19 +727,19 @@ public class ComicActivity extends AppCompatActivity {
                 try {
                     // 漫画一页一张大图, 预取窗口 16 页 (慢链路上带宽闲着也是闲着, 挖深些抗快翻);
                     // 已缓存的页在 prepare 里会被跳过
-                    prepare_pages(16);
+                    prepare_pages(16, paneW, paneH, fit);
                 } catch (InterruptedException ignore) {
                 }
             });
         });
     }
 
-    public void prepare_pages(int n) throws InterruptedException {
+    private void prepare_pages(int n, int paneW, int paneH, int fit) throws InterruptedException {
         int step = single ? 1 : 2;
         var from = Math.min(epub_book_page + step, epub_book.total_pages());
         var to = Math.min(epub_book_page + step + n, epub_book.total_pages());
         if (from < to) {
-            taskQueue.put(Pair.create(from, to));
+            taskQueue.put(new Prefetch(from, to, step, paneW, paneH, fit));
         }
     }
 

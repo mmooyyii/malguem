@@ -89,7 +89,9 @@ JAVA_HOME=/opt/homebrew/opt/openjdk@21 ANDROID_HOME=$HOME/Library/Android/sdk ./
   解码成位图画在 `PageImageView` 上, 不经 WebView; html 页 (epub) 走 WebView. WebView 按需创建, 整本都是图片的书全程不建.
   `PageImageView.decode` 返回 null 的图自动退回 WebView: 动图 gif, 系统解不了的格式 (avif 要 Android 12),
   适应宽度下边长仍超 4096 的条漫 (超过 GPU 纹理尺寸, 硬件加速画出来是空白, 要分块才行, 还没做).
-  翻页遮罩只在有栏走 WebView 时才盖 (位图是同一帧换上的, 不需要). epub 漫画的"单图页"还没切到原生, 是下一步
+  翻页遮罩只在有栏走 WebView 时才盖 (位图是同一帧换上的, 不需要).
+  epub 的页只在"正文没有文字且恰好一张包内图片"时算纯图片页 (`LazyEpub.pageImage`), 其余照旧走 WebView, 同一本书里可以混着来.
+  预取线程会把下一屏提前解码好 (`predecoded`), 往前翻直接换位图; 往回翻和跳页是现解
 - 两个阅读界面的 WebView 都用 `file:///android_asset/` 当 baseUrl (工程里根本没有 assets 目录, 纯历史占位),
   于是页面里的相对引用解析出来的 path 会带上这一段, `shouldInterceptRequest` 收到的是
   `/android_asset/cbz-page/0.jpg` —— 资源请求一律先过 `Books.webPath` 把它剥掉.

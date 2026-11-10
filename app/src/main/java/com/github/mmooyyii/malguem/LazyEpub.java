@@ -210,6 +210,43 @@ public class LazyEpub extends LazyZip implements Book {
         }
     }
 
+    // 漫画 epub 的页多半只是 "一个 xhtml 包一张图". 这种页直接把图交出去, ComicActivity 解码成位图原生显示,
+    // 不用为一张图起 WebView. 只认最保守的情形: 正文没有任何文字, 且恰好引用一张包内图片;
+    // 有文字、多张图、图不在包里的页一律返回 null, 照旧走 WebView
+    @Override
+    public byte[] pageImage(int page_num) throws Exception {
+        if (page_num < 0 || page_num >= contents.size()) {
+            return null;
+        }
+        var doc = Jsoup.parse(new String(load_file(contents.get(page_num)), StandardCharsets.UTF_8));
+        var body = doc.body();
+        if (body == null || !body.text().trim().isEmpty()) {
+            return null;
+        }
+        var images = body.select("img, image");
+        if (images.size() != 1) {
+            return null;
+        }
+        var el = images.first();
+        var ref = innerRef(el.hasAttr("src") ? el.attr("src")
+                : el.hasAttr("xlink:href") ? el.attr("xlink:href") : el.attr("href"));
+        if (ref == null) {
+            return null;
+        }
+        try {
+            ref = java.net.URLDecoder.decode(ref.replace("+", "%2B"), "UTF-8");
+        } catch (Exception ignore) {
+            // 引用里有不合规的 % 就按原样找
+        }
+        // 包内条目按"完整路径及每级子路径"注册 (见 registerEntry), 去掉开头的 ../ 与 ./ 就能对上,
+        // 和 WebView 把相对引用解析完再来取是同一个结果
+        var name = cut(ref);
+        if (!zip_dir.containsKey(name)) {
+            return null;
+        }
+        return load_file(name);
+    }
+
     // 归一化页面里的资源引用: 外链/data URI 不在包内返回 null, 并去掉 #锚点 与 ?查询
     private static String innerRef(String ref) {
         if (ref == null || ref.contains("://") || ref.startsWith("data:")) {
