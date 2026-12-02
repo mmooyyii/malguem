@@ -1,0 +1,7 @@
+<resources>
+    <!-- 平板竖屏比电视窄得多, 两侧留白收紧 (同名值覆盖 main 里电视用的那套) -->
+    <dimen name="grid_padding_h">12dp</dimen>
+    <dimen name="grid_padding_v">12dp</dimen>
+    <dimen name="header_padding_h">24dp</dimen>
+    <dimen name="card_margin">10dp</dimen>
+</resources>

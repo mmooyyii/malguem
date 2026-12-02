@@ -30,7 +30,7 @@ import okhttp3.Request;
 // 检查与下载都走 GitHub 的固定重定向 URL releases/latest/download/<固定文件名>,
 // 不依赖 api.github.com (多数 ghproxy 反代不放行它), 因此整条链路可以套镜像;
 // 源按顺序尝试, 直连不通自动落到镜像. CI 每次发版会上传固定名字的
-// version.json (含 tag) 与 malguem-tv.apk, 见 release.yml.
+// version.json (含 tag) 与安装包 (电视 malguem-tv.apk / 平板 malguem-pad.apk, 见 BuildConfig.APK_NAME), 见 release.yml.
 public class AppUpdater {
 
     // 依次尝试的源, CI 发版时把同一份资产同时发到 GitHub Pages 和 release 分支(jsDelivr 回源):
@@ -303,12 +303,12 @@ public class AppUpdater {
 
     // 拉 apk 开头 PROBE_BYTES 字节并确认是 zip 头, 通过则返回这个源本身
     private String probe(String base) throws Exception {
-        var request = buildGet(base + "malguem-tv.apk").newBuilder()
+        var request = buildGet(base + BuildConfig.APK_NAME).newBuilder()
                 .header("Range", "bytes=0-" + (PROBE_BYTES - 1))
                 .build();
         try (var response = client.newCall(request).execute()) {
             if (!response.isSuccessful() || response.body() == null) {
-                throw new HttpStatusException(response.code(), "malguem-tv.apk");
+                throw new HttpStatusException(response.code(), BuildConfig.APK_NAME);
             }
             var head = new byte[4];
             var filled = 0;
@@ -335,10 +335,10 @@ public class AppUpdater {
 
     // 从单个源下载到 cache/updates, 校验完整性, 失败抛异常由调用方换源重试
     private void downloadFrom(String base, String tag, AlertDialog dialog) throws Exception {
-        var request = buildGet(base + "malguem-tv.apk");
+        var request = buildGet(base + BuildConfig.APK_NAME);
         try (var response = client.newCall(request).execute()) {
             if (!response.isSuccessful() || response.body() == null) {
-                throw new HttpStatusException(response.code(), "malguem-tv.apk");
+                throw new HttpStatusException(response.code(), BuildConfig.APK_NAME);
             }
             var dir = new File(activity.getCacheDir(), "updates");
             //noinspection ResultOfMethodCallIgnored

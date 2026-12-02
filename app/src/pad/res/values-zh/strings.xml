@@ -1,0 +1,3 @@
+<resources>
+    <string name="empty_hint">书库还是空的\n\n点"添加数据源", 选一个本地目录</string>
+</resources>

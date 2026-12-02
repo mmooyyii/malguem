@@ -1,6 +1,7 @@
 # malguem
 
-Android TV 上看 epub 漫画/小说的阅读器, 所有操作可用遥控器完成. 纯 Java, 单 module (app), 无测试.
+Android TV 上看 epub 漫画/小说的阅读器, 所有操作可用遥控器完成; 另有一个安卓平板版 (触屏, 竖屏为主, 以本地目录为主).
+纯 Java, 单 module (app), 无测试.
 
 ## 注意
 每次改完代码, 自动 commit
@@ -11,16 +12,17 @@ Android TV 上看 epub 漫画/小说的阅读器, 所有操作可用遥控器完
 本机默认 JDK 是 Java 8, 构建必须显式指定环境变量:
 
 ```bash
-JAVA_HOME=/opt/homebrew/opt/openjdk@21 ANDROID_HOME=$HOME/Library/Android/sdk ./gradlew :app:assembleDebug
+JAVA_HOME=/opt/homebrew/opt/openjdk@21 ANDROID_HOME=$HOME/Library/Android/sdk ./gradlew :app:assembleTvDebug :app:assemblePadDebug
 ```
 
 - 必须用 openjdk@21: brew 的 `openjdk` 已升到 27, 当前 Gradle 不认 (报错只有一行 "27")
 - Android SDK 装在 `~/Library/Android/sdk` (cmdline-tools + platform-35 + build-tools;35.0.0)
-- 验证方式: 编译通过 + 真机 (没有单测框架)
+- 验证方式: 编译通过 + 真机 (没有单测框架). 平板版可用模拟器 `malguem_pad` (pixel_tablet, android-34 google_apis);
+  `adb shell settings put system user_rotation 1` 转竖屏, 音量键/点击/滑动都能用 adb input 模拟 (双指缩放模拟不了)
 
 ## APK 体积
 
-**死线 3.5MB** (主人定的). 当前约 2.0MB, 余量充足. 改依赖或打包配置后用 `:app:assembleRelease` 量一次
+**死线 3.5MB** (主人定的). 当前电视版约 2.2MB, 平板版约 2.1MB, 余量充足. 改依赖或打包配置后用 `:app:assembleTvRelease :app:assemblePadRelease` 量一次
 (本地没 keystore 也能出未签名包, 加签名约 +8KB).
 
 - `org/bouncycastle/**` 在 `packaging.excludes` 里整体排除, 省 1.2MB —— **别加回来**.
@@ -31,13 +33,13 @@ JAVA_HOME=/opt/homebrew/opt/openjdk@21 ANDROID_HOME=$HOME/Library/Android/sdk ./
 
 ## 发版与应用内 OTA 更新
 
-发版流程: commit → 打 `v` 开头的 tag (如 `v1.5.0`) → push tag → GitHub Actions 构建签名 APK, 创建 Release,
-并自动把 malguem-tv.apk + version.json 发布到 GitHub Pages 与 release 分支 (jsDelivr 回源) —— 全程无手动步骤.
+发版流程: commit → 打 `v` 开头的 tag (如 `v1.5.0`) → push tag → GitHub Actions 构建两版签名 APK, 创建 Release,
+并自动把 malguem-tv.apk + malguem-pad.apk + version.json 发布到 GitHub Pages 与 release 分支 (jsDelivr 回源) —— 全程无手动步骤.
 电视端更新源依次尝试: Pages → jsDelivr 三个域 → github → ghproxy 镜像 (大陆无代理时前几个通常有一个能通).
 电视上用首页的"检查更新"按钮拉新版, 长按该按钮可设置自定义更新源 (主人要求不做隐式自动检查).
 
 - `versionName` = tag 名, `versionCode` = CI run_number, 由 release.yml 的 env 注入; 本地构建默认 `dev`/1
-- Release 资产用**固定文件名**: `malguem-tv.apk` 与 `version.json` (`{"tag":"..."}`);
+- Release 资产用**固定文件名**: `malguem-tv.apk` / `malguem-pad.apk` 与 `version.json` (`{"tag":"..."}`);
   客户端走 `releases/latest/download/<固定名>` 这个 GitHub 固定重定向 URL, 不依赖 api.github.com
 - 更新逻辑在 `AppUpdater.java`; `SOURCES` 数组是"直连 → ghproxy 镜像"候选源, 依次尝试, 镜像失效在那里换域名
 - 下载完必须校验包里的 versionName 和 version.json 的 tag 逐字相同 (`verifyVersion`), 只验"是不是 zip"不够.
@@ -50,6 +52,21 @@ JAVA_HOME=/opt/homebrew/opt/openjdk@21 ANDROID_HOME=$HOME/Library/Android/sdk ./
   (Android 8+ 装 apk 的应用必须被允许"安装未知应用"); 询问框的"用其他应用安装"把包存进 Download 并交给
   别的应用 (选择器里排除系统安装器 —— 经选择器拉起它, 来源仍记在本应用), 借文件管理器的授权来装
 - OTA 覆盖安装要求签名一致: 电视上必须装 CI 签名的包, 本地 debug 包装不上去
+
+## 电视版与平板版
+
+两个 product flavor (`tv` / `pad`), 同一份代码、同一个包名和签名. 差别:
+- 清单: 界面 (activity) 注册在 `src/tv` / `src/pad` 的 AndroidManifest 里, main 里只有权限和 provider.
+  电视注册 MainActivity + ComicActivity + NovelActivity (leanback); 平板注册 MainActivity + ReaderActivity
+- 代码里用 `BuildConfig.PAD` 分支 (编译期常量, R8 会把另一版的分支和用不到的界面整个删掉)
+- 平板只有一个阅读界面 `ReaderActivity`: 竖屏一屏一页, 不分漫画/小说两种模式, 每页自己决定怎么显示 ——
+  纯图片页解码成位图放 `ZoomImageView` (双指缩放), 文字页走 WebView + 章内分页, 原生显示不了的图
+  (动图/高宽比 > 3 的条漫) 走 WebView 铺满屏宽上下滚. 翻页: 点左右三成宽 / 左右滑 / 音量键 (菜单里可关); 点中间出菜单.
+  触摸全由最上层的 touchLayer 接住统一判, WebView 收不到触摸
+- 主题/分页脚本/字号档位在 `NovelStyle`, 两版共用 (NovelActivity 也用它, 改了两边都生效)
+- 平板转屏不重建界面 (configChanges), 首页按屏宽重算列数, 阅读界面重排文字页并按章内比例回到原位置
+- 平板首页: 添加数据源时本地目录排第一; 没有菜单键, 帮助做成工具区的一个格子, 长按书 = 移出最近阅读/删索引
+- OTA: 两版各取各的包 (`BuildConfig.APK_NAME` = malguem-tv.apk / malguem-pad.apk), version.json 共用一份
 
 ## 架构速记
 

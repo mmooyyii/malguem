@@ -28,6 +28,27 @@ android {
         resourceConfigurations += listOf("zh")
     }
 
+    buildFeatures {
+        buildConfig = true
+    }
+
+    // 电视版与平板版: 同一份代码、同一个包名和签名, 差别只在清单里注册哪些界面 (src/tv, src/pad)
+    // 和 BuildConfig.PAD 这个编译期常量. 另一版用不到的界面不在清单里, release 包由 R8 删掉
+    flavorDimensions += "device"
+    productFlavors {
+        create("tv") {
+            dimension = "device"
+            buildConfigField("boolean", "PAD", "false")
+            // 应用内更新按这个固定文件名取包, 两版各取各的
+            buildConfigField("String", "APK_NAME", "\"malguem-tv.apk\"")
+        }
+        create("pad") {
+            dimension = "device"
+            buildConfigField("boolean", "PAD", "true")
+            buildConfigField("String", "APK_NAME", "\"malguem-pad.apk\"")
+        }
+    }
+
     signingConfigs {
         create("release") {
             val storeFilePath = prop("RELEASE_STORE_FILE")

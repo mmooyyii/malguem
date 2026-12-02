@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:tools="http://schemas.android.com/tools"
-    tools:ignore="MissingLeanbackLauncher">
+    xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission
@@ -25,13 +24,6 @@
         </intent>
     </queries>
 
-    <uses-feature
-        android:name="android.hardware.touchscreen"
-        android:required="false" />
-    <uses-feature
-        android:name="android.software.leanback"
-        android:required="true" />
-
     <application
         android:allowBackup="true"
         android:icon="@drawable/malguem"
@@ -41,26 +33,7 @@
         android:theme="@style/Theme.Malguem"
         android:usesCleartextTraffic="true"
         tools:targetApi="m">
-        <activity
-            android:name=".MainActivity"
-            android:banner="@drawable/banner"
-            android:exported="true"
-
-            android:icon="@drawable/malguem"
-            android:logo="@drawable/malguem">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-
-                <category android:name="android.intent.category.LAUNCHER" />
-                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
-            </intent-filter>
-        </activity>
-        <activity
-            android:name=".NovelActivity"
-            android:theme="@style/Theme.Malguem.Reader" />
-        <activity
-            android:name=".ComicActivity"
-            android:theme="@style/Theme.Malguem.Reader" />
+        <!-- 界面 (activity) 按版本注册在 src/tv 与 src/pad 的清单里 -->
 
         <!-- OTA 更新: 把下载到 cache 的 apk 以 content:// 提供给系统安装器 -->
         <provider

@@ -36,74 +36,16 @@ public class NovelActivity extends AppCompatActivity {
     private android.widget.ProgressBar pageLoading;
     private SmoothScroller scroller;
 
-    // ---- 章内翻页 ----
-    // 用 CSS 多列把正文流成"一列一屏", 翻页就是横向移一屏; 断行交给浏览器, 不会把文字切成半行.
-    // 全靠 JS 在加载完成后设置, 不改 HTML 结构 (epub 的 html 五花八门, 硬塞标签容易出岔子).
+    // ---- 章内翻页 (脚本在 NovelStyle) ----
     // pagerPages<=0 表示这台设备没按多列排出来 (老 WebView), 自动退回原来的上下滚动, 不至于没法读
     private int pagerPages = 0;
     private int pagerPage = 0;
-    private static final int PAGER_PAD = 28; // 左右留白 (css px)
-    private static final int PAGER_GAP = 56; // 列间距, 也就是翻页时相邻两屏之间的空隙
-
-    // 建立分页并返回总页数; 返回 0 表示没分成
-    private static final String PAGER_INIT =
-            "(function(){try{"
-                    + "var b=document.body,d=document.documentElement;"
-                    + "if(!b){return 0}"
-                    + "var pad=%1$d,gap=%2$d,colW=window.innerWidth-pad*2;"
-                    + "if(colW<=0){return 0}"
-                    + "b.style.margin='0';b.style.padding='0 '+pad+'px';"
-                    + "b.style.boxSizing='border-box';b.style.height='100vh';"
-                    + "b.style.columnWidth=colW+'px';b.style.columnGap=gap+'px';b.style.columnFill='auto';"
-                    // 只有根元素能设 overflow:hidden (防止整页滚动). body 千万不能设:
-                    // 多列排版下第二列往后全在 body 的溢出区里, body 一旦 hidden 就把它们裁掉了,
-                    // 而翻页正是用 transform 把这些列平移进视口 —— 移过来的是已被裁掉的区域, 于是第一页
-                    // 正常、往后每页全白. 在 Chrome 上复现并确认过 (同 Blink 内核)
-                    + "d.style.overflow='hidden';"
-                    // 单独成合成层: 翻页只是移动图层, 不用每次重新栅格化整个 body
-                    + "b.style.willChange='transform';b.style.transform='translateX(0)';b.style.transition='none';"
-                    + "window.__step=colW+gap;"
-                    // 末列不带 gap, 补一个再除, 否则最后一页会被算漏
-                    + "return Math.max(1,Math.round((b.scrollWidth+gap)/window.__step));"
-                    + "}catch(e){return 0}})()";
-
-    // 用 transform 平移而不是 scrollLeft: 根元素设了 overflow:hidden 后, 有的 WebView 会无视
-    // scrollLeft; transform 是纯变换, 不依赖滚动容器. body 的左 padding 一起平移, 每翻一屏
-    // 正好让下一列的左边缘落到原来 padding 的位置, 留白保持一致.
-    // %2$s 是过渡: 按键翻页带一段短滑动, 加载后恢复位置时用 none 直接到位
-    private static final String PAGER_GO =
-            "(function(){try{var b=document.body;b.style.transition='%2$s';"
-                    + "b.style.transform='translateX('+(-(%1$d*(window.__step||0)))+'px)';"
-                    + "return 1}catch(e){return 0}})()";
-    private static final String PAGER_SLIDE = "transform 180ms ease-out";
     Book epub_book;
     int epub_book_page;
     int resource_id;
     String book_uri;
-    int theme; // 阅读主题, 下标对应 THEME_*, 全局设置
+    int theme; // 阅读主题, 下标对应 NovelStyle.THEME_*, 全局设置
     boolean showPage; // 右下角页码/百分比, 全局设置, 默认隐藏 (会挡住末行正文, issue #1)
-
-    // 阅读主题: 日间 / 夜间 / 护眼(sepia) / 纯黑(OLED 上黑像素不发光) / 低对比(深灰底+灰字, 减轻散光的光晕感).
-    // 日间不注入样式, 保留 epub 自带配色; 其余全部 !important, 不管 epub 自带 css 在前在后都能盖住
-    private static final int[] THEME_NAMES = {
-            R.string.theme_light, R.string.theme_dark, R.string.theme_sepia, R.string.theme_black, R.string.theme_low_contrast};
-    private static final int[] THEME_BG = {0xFFFFFFFF, 0xFF121212, 0xFFF4ECD8, 0xFF000000, 0xFF2E2E2E};
-    private static final String[] THEME_CSS = {
-            "",
-            themeCss("#121212", "#c9c9c9", "#8ab4f8", "#3a3a3a", "0.85"),
-            themeCss("#f4ecd8", "#5b4636", "#8b5a2b", "#d8c8a8", "1"),
-            themeCss("#000000", "#b0b0b0", "#8ab4f8", "#2a2a2a", "0.8"),
-            themeCss("#2e2e2e", "#a8a8a8", "#9ab0d0", "#4a4a4a", "0.85"),
-    };
-
-    private static String themeCss(String bg, String fg, String link, String border, String imgOpacity) {
-        return "<style>"
-                + "html,body{background:" + bg + " !important;color:" + fg + " !important}"
-                + "body *{background-color:transparent !important;color:" + fg + " !important;border-color:" + border + " !important}"
-                + "a{color:" + link + " !important}"
-                + "img,svg,video{opacity:" + imgOpacity + "}"
-                + "</style>";
-    }
 
     ResourceInterface client;
 
@@ -132,10 +74,7 @@ public class NovelActivity extends AppCompatActivity {
         webSettings.setTextZoom(getSharedPreferences("settings", MODE_PRIVATE).getInt("novel_text_zoom", 100));
         var settings = getSharedPreferences("settings", MODE_PRIVATE);
         // 老版本只有夜间开关 (novel_dark), 没存过主题时按它取初值
-        theme = settings.getInt("novel_theme", settings.getBoolean("novel_dark", false) ? 1 : 0);
-        if (theme < 0 || theme >= THEME_BG.length) {
-            theme = 0;
-        }
+        theme = NovelStyle.validTheme(settings.getInt("novel_theme", settings.getBoolean("novel_dark", false) ? 1 : 0));
         showPage = getSharedPreferences("settings", MODE_PRIVATE).getBoolean("novel_show_page", false);
         pageView.setVisibility(showPage ? View.VISIBLE : View.GONE);
         applyBackground();
@@ -197,9 +136,8 @@ public class NovelActivity extends AppCompatActivity {
 
     // 内容排完后建立章内分页, 再按万分比跳到上次读到的位置
     private void setupPager(int offset) {
-        var js = String.format(java.util.Locale.US, PAGER_INIT, PAGER_PAD, PAGER_GAP);
-        novelView.evaluateJavascript(js, value -> {
-            pagerPages = parseJsInt(value);
+        novelView.evaluateJavascript(NovelStyle.pagerInit(), value -> {
+            pagerPages = NovelStyle.parseJsInt(value);
             if (pagerPages > 0) {
                 int target = pagerPages <= 1 ? 0
                         : (int) Math.round((double) offset * (pagerPages - 1) / 10000.0);
@@ -228,21 +166,8 @@ public class NovelActivity extends AppCompatActivity {
 
     private void gotoPagerPage(int n, boolean animate) {
         pagerPage = Math.max(0, Math.min(Math.max(0, pagerPages - 1), n));
-        novelView.evaluateJavascript(String.format(java.util.Locale.US, PAGER_GO, pagerPage,
-                animate ? PAGER_SLIDE : "none"), null);
+        novelView.evaluateJavascript(NovelStyle.pagerGo(pagerPage, animate), null);
         updateProgressLabel();
-    }
-
-    // evaluateJavascript 回传的是 json 字面量, 拿不到数就当分页失败
-    private static int parseJsInt(String value) {
-        if (value == null) {
-            return 0;
-        }
-        try {
-            return (int) Double.parseDouble(value.replace("\"", "").trim());
-        } catch (NumberFormatException e) {
-            return 0;
-        }
     }
 
     // 页码区: 翻页模式给"本章第几页", 否则给章号; 后面统一跟全书百分比 —— 重排式排版下
@@ -297,25 +222,13 @@ public class NovelActivity extends AppCompatActivity {
     // WebView 自身背景也变深色, 避免翻页/加载间隙白屏闪一下;
     // 外层同色, 换章时 WebView 暂时透明, 露出来的底色不能不一样
     private void applyBackground() {
-        int bg = THEME_BG[theme];
+        int bg = NovelStyle.THEME_BG[theme];
         novelView.setBackgroundColor(bg);
         ((View) novelView.getParent()).setBackgroundColor(bg);
     }
 
-    // 注入样式到 </head> 前 (没有 head 就拼在最前面): 图片尺寸约束 + 主题色.
-    // 图片必须限制在一屏内 —— 多列分页下超过列高的图会被生生切断, 且会把分页算歪
-    private String decorate(String html) {
-        var css = new StringBuilder("<style>img,svg{max-width:100% !important;max-height:100vh !important}</style>");
-        css.append(THEME_CSS[theme]);
-        int i = html.toLowerCase().indexOf("</head>");
-        if (i >= 0) {
-            return html.substring(0, i) + css + html.substring(i);
-        }
-        return css + html;
-    }
-
     public void show_new_page(String html, int page_offset) {
-        html = decorate(html);
+        html = NovelStyle.decorate(html, theme);
         novelView.setWebViewClient(new WebViewClient() {
             @Override
             public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
@@ -418,7 +331,7 @@ public class NovelActivity extends AppCompatActivity {
                 getString(R.string.menu_toc),
                 getString(R.string.menu_jump),
                 getString(R.string.menu_zoom),
-                getString(R.string.menu_theme, getString(THEME_NAMES[theme])),
+                getString(R.string.menu_theme, getString(NovelStyle.THEME_NAMES[theme])),
                 getString(R.string.layout_page_num, getString(showPage ? R.string.on : R.string.off)),
                 getString(R.string.menu_to_comic),
         };
@@ -514,11 +427,9 @@ public class NovelActivity extends AppCompatActivity {
                 .show();
     }
 
-    private static final int[] TEXT_ZOOMS = {75, 90, 100, 115, 130, 150, 175, 200};
-
     // 菜单里点一次切到下一个主题, 末尾回到日间
     private void nextTheme() {
-        theme = (theme + 1) % THEME_BG.length;
+        theme = (theme + 1) % NovelStyle.THEME_BG.length;
         getSharedPreferences("settings", MODE_PRIVATE).edit().putInt("novel_theme", theme).apply();
         applyBackground();
         // 重新渲染当前页并按比例回到原位置
@@ -528,18 +439,18 @@ public class NovelActivity extends AppCompatActivity {
     private void showZoomDialog() {
         var prefs = getSharedPreferences("settings", MODE_PRIVATE);
         int saved = prefs.getInt("novel_text_zoom", 100);
-        var labels = new String[TEXT_ZOOMS.length];
+        var labels = new String[NovelStyle.TEXT_ZOOMS.length];
         int current = 2; // 默认 100%
-        for (int i = 0; i < TEXT_ZOOMS.length; i++) {
-            labels[i] = TEXT_ZOOMS[i] + "%";
-            if (TEXT_ZOOMS[i] == saved) {
+        for (int i = 0; i < NovelStyle.TEXT_ZOOMS.length; i++) {
+            labels[i] = NovelStyle.TEXT_ZOOMS[i] + "%";
+            if (NovelStyle.TEXT_ZOOMS[i] == saved) {
                 current = i;
             }
         }
         new AlertDialog.Builder(this)
                 .setTitle(R.string.menu_zoom)
                 .setSingleChoiceItems(labels, current, (dialog, which) -> {
-                    int zoom = TEXT_ZOOMS[which];
+                    int zoom = NovelStyle.TEXT_ZOOMS[which];
                     prefs.edit().putInt("novel_text_zoom", zoom).apply();
                     // 先记住比例再改字号, 重新渲染后按比例回到原位置 (改字号会重排, 像素位置不可信)
                     int ratio = currentRatio();

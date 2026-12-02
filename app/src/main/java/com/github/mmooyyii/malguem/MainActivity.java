@@ -72,12 +72,12 @@ public class MainActivity extends AppCompatActivity {
     public void setup_file_list() {
         RecyclerView fileListView = findViewById(R.id.fileListView);
         fileListAdapter = new FileListAdapter(this);
-        var layoutManager = new GridLayoutManager(this, 5);
+        var layoutManager = new GridLayoutManager(this, spanCount());
         // 分区标题占满一整行
         layoutManager.setSpanSizeLookup(new GridLayoutManager.SpanSizeLookup() {
             @Override
             public int getSpanSize(int position) {
-                return fileListAdapter.getItem(position).type == ListItem.FileType.Header ? 5 : 1;
+                return fileListAdapter.getItem(position).type == ListItem.FileType.Header ? layoutManager.getSpanCount() : 1;
             }
         });
         fileListView.setLayoutManager(layoutManager);
@@ -98,10 +98,50 @@ public class MainActivity extends AppCompatActivity {
         init_resource_list();
     }
 
+    // 一行几本: 电视固定 5 本; 平板按屏宽算 (竖屏 3~4 本, 横屏 6~7 本), 转屏时重算
+    private int spanCount() {
+        if (!BuildConfig.PAD) {
+            return 5;
+        }
+        var c = getResources().getConfiguration();
+        return Math.max(3, c.screenWidthDp / 150);
+    }
+
+    // 平板转屏不重建界面 (清单里的 configChanges), 正在浏览的目录不丢, 只把列数换掉
+    @Override
+    public void onConfigurationChanged(@androidx.annotation.NonNull android.content.res.Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        RecyclerView list = findViewById(R.id.fileListView);
+        if (list.getLayoutManager() instanceof GridLayoutManager) {
+            ((GridLayoutManager) list.getLayoutManager()).setSpanCount(spanCount());
+        }
+    }
+
+    // 开书: 平板只有一个阅读界面; 电视按书的模式分漫画/小说 (cbz 恒定走漫画, 库里的 view_type 可能是从别处切过来的旧值)
+    private void openBook(int resourceId, String uri, String clientJson, ListItem.ViewType viewType) {
+        Class<?> target;
+        if (BuildConfig.PAD) {
+            target = ReaderActivity.class;
+        } else if (viewType == ListItem.ViewType.Comic || Books.isCbz(uri)) {
+            target = ComicActivity.class;
+        } else {
+            target = NovelActivity.class;
+        }
+        var intent = new Intent(MainActivity.this, target);
+        intent.putExtra("resource_id", resourceId);
+        intent.putExtra("book_uri", uri);
+        intent.putExtra("client", clientJson);
+        startActivity(intent);
+    }
+
     private void onFileClicked(ListItem file) {
         switch (file.type) {
             case AddWebDav: {
                 showAddChooser();
+                break;
+            }
+            case Help: {
+                showHelpDialog();
                 break;
             }
             case CheckUpdate: {
@@ -132,18 +172,7 @@ public class MainActivity extends AppCompatActivity {
             case Epub: {
                 var db = Database.getInstance(this).getDatabase();
                 var info = db.get_epub_info(file.id, make_uri(file.name));
-                Intent intent;
-                // cbz 恒定走漫画模式 (库里的 view_type 可能是从别处切过来的旧值)
-                if (info.view_type == ListItem.ViewType.Comic || Books.isCbz(file.name)) {
-                    intent = new Intent(MainActivity.this, ComicActivity.class);
-                } else {
-                    intent = new Intent(MainActivity.this, NovelActivity.class);
-                }
-                intent.putExtra("resource_id", file.id);
-                intent.putExtra("book_uri", make_uri(file.name));
-                intent.putExtra("client", client.to_json());
-
-                startActivity(intent);
+                openBook(file.id, make_uri(file.name), client.to_json(), info.view_type);
                 break;
             }
             case RecentEpub: {
@@ -154,16 +183,7 @@ public class MainActivity extends AppCompatActivity {
                     Toast.makeText(MainActivity.this, R.string.source_gone, Toast.LENGTH_SHORT).show();
                     break;
                 }
-                Intent intent;
-                if (file.view_type == ListItem.ViewType.Comic || Books.isCbz(file.uri)) {
-                    intent = new Intent(MainActivity.this, ComicActivity.class);
-                } else {
-                    intent = new Intent(MainActivity.this, NovelActivity.class);
-                }
-                intent.putExtra("resource_id", file.id);
-                intent.putExtra("book_uri", file.uri);
-                intent.putExtra("client", c.to_json());
-                startActivity(intent);
+                openBook(file.id, file.uri, c.to_json(), file.view_type);
                 break;
             }
         }
@@ -197,11 +217,16 @@ public class MainActivity extends AppCompatActivity {
     }
 
     // 新增数据源: 先选类型, 再进对应配置弹窗 (不知道服务器 IP 就用弹窗里的"扫描局域网")
+    // 平板以本地目录为主, 排在第一个
     private void showAddChooser() {
         String[] types = {"WebDAV", "SMB", getString(R.string.source_opds), getString(R.string.source_local)};
+        if (BuildConfig.PAD) {
+            types = new String[]{getString(R.string.source_local), "WebDAV", "SMB", getString(R.string.source_opds)};
+        }
         new AlertDialog.Builder(this)
                 .setTitle(R.string.choose_source_type)
-                .setItems(types, (dialog, which) -> {
+                .setItems(types, (dialog, item) -> {
+                    int which = BuildConfig.PAD ? (item + 3) % 4 : item;
                     if (which == 0) {
                         showWebdavDialog(null, null, null, null);
                     } else if (which == 1) {
@@ -427,6 +452,10 @@ public class MainActivity extends AppCompatActivity {
         list.add(new ListItem(0, getString(R.string.section_tools), ListItem.FileType.Header));
         list.add(new ListItem(0, getString(R.string.check_update), ListItem.FileType.CheckUpdate));
         list.add(new ListItem(0, getString(R.string.rebuild_index), ListItem.FileType.RebuildIndex));
+        if (BuildConfig.PAD) {
+            // 平板没有菜单键, 帮助 (缓存/清缓存) 放成一个格子
+            list.add(new ListItem(0, getString(R.string.help_title), ListItem.FileType.Help));
+        }
         fileListAdapter.setClient(null);
         fileListAdapter.setItems(list);
         findViewById(R.id.listLoading).setVisibility(View.GONE);
@@ -544,6 +573,10 @@ public class MainActivity extends AppCompatActivity {
             showResourceMenu(item);
             return true;
         }
+        if (BuildConfig.PAD && (item.type == ListItem.FileType.Epub || item.type == ListItem.FileType.RecentEpub)) {
+            showPadBookMenu(item);
+            return true;
+        }
         if (item.type == ListItem.FileType.Epub) {
             // cbz 只有图片, 切小说模式没有意义
             if (Books.isCbz(item.name)) {
@@ -620,6 +653,38 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
+    // 平板长按书: 只有一个阅读界面, 没有漫画/小说可切; 也没有设置键, 删索引放进这里
+    private void showPadBookMenu(ListItem item) {
+        boolean recent = item.type == ListItem.FileType.RecentEpub;
+        var labels = new ArrayList<String>();
+        if (recent) {
+            labels.add(getString(R.string.menu_remove_recent));
+        }
+        labels.add(getString(R.string.book_delete_index));
+        new AlertDialog.Builder(this)
+                .setTitle(Books.stripExt(item.name))
+                .setItems(labels.toArray(new String[0]), (dialog, which) -> {
+                    var db = Database.getInstance(this).getDatabase();
+                    if (recent && which == 0) {
+                        db.clear_last_read(item.id, item.uri);
+                        init_resource_list();
+                        return;
+                    }
+                    String ns = recent ? item.ns : client.to_json();
+                    String uri = item.uri != null ? item.uri : make_uri(item.name);
+                    db.delete_epub_index(ns, uri);
+                    CoverLoader.get(this).removeCover(ns, uri);
+                    Toast.makeText(this, R.string.deleted, Toast.LENGTH_SHORT).show();
+                    if (at_root_list) {
+                        init_resource_list();
+                    } else {
+                        new FetchFileListTask().executeTask();
+                    }
+                })
+                .setNegativeButton(R.string.cancel, null)
+                .show();
+    }
+
     private void showRecentMenu(ListItem item) {
         new AlertDialog.Builder(this)
                 .setTitle(item.name)
@@ -655,7 +720,7 @@ public class MainActivity extends AppCompatActivity {
             version = "?";
         }
         String msg = getString(R.string.help_version, version)
-                + "\n\n" + getString(R.string.help_keys)
+                + "\n\n" + getString(BuildConfig.PAD ? R.string.help_touch : R.string.help_keys)
                 + "\n\n" + getString(R.string.help_cache,
                 file_count(covers), format_size(coverBytes),
                 index[0], format_size(index[1]),

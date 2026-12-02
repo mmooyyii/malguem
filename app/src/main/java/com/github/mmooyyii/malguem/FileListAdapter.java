@@ -89,6 +89,7 @@ public class FileListAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolde
                 return TYPE_HEADER;
             case CheckUpdate:
             case RebuildIndex:
+            case Help:
                 return TYPE_TOOL;
             default:
                 return TYPE_ITEM;
@@ -117,8 +118,8 @@ public class FileListAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolde
         }
         if (holder instanceof ToolVH) {
             ToolVH t = (ToolVH) holder;
-            t.icon.setImageResource(item.type == ListItem.FileType.CheckUpdate
-                    ? R.drawable.ic_update : R.drawable.ic_reindex);
+            t.icon.setImageResource(item.type == ListItem.FileType.CheckUpdate ? R.drawable.ic_update
+                    : item.type == ListItem.FileType.Help ? R.drawable.ic_help : R.drawable.ic_reindex);
             t.label.setText(item.name);
             t.itemView.setOnClickListener(v -> {
                 if (action != null) {
@@ -164,7 +165,10 @@ public class FileListAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolde
                 h.cover.setBackgroundResource(R.drawable.cover_tile);
                 h.coverIcon.setImageResource(resourceIcon(item.resource_type));
                 h.coverIcon.setVisibility(View.VISIBLE);
-                h.caption.setText(display);
+                // 本地目录的名字是完整路径, 格子里只放得下开头那截 "/storage/emulated/…", 显示最后一级目录名
+                h.caption.setText(item.resource_type == 3 && display.lastIndexOf('/') >= 0
+                        && display.lastIndexOf('/') < display.length() - 1
+                        ? display.substring(display.lastIndexOf('/') + 1) : display);
                 h.sub.setText(typeName(item.resource_type));
                 h.sub.setVisibility(View.VISIBLE);
                 break;
@@ -205,7 +209,8 @@ public class FileListAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolde
         var type = context.getString(item.view_type == ListItem.ViewType.Novel ? R.string.novel_label : R.string.comic_label);
         var status = item.total_page == 0 ? context.getString(R.string.unread)
                 : (item.read_to_page + 1) + " / " + item.total_page;
-        h.sub.setText(type + " · " + status);
+        // 平板只有一个阅读界面, 不分漫画/小说, 只显示进度
+        h.sub.setText(BuildConfig.PAD ? status : type + " · " + status);
         h.sub.setVisibility(View.VISIBLE);
 
         // 真实封面 (异步加载, 成功后盖在兜底书封之上); RecentEpub 自带 namespace, 其余用当前浏览的数据源

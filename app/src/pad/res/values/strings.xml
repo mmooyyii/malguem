@@ -1,0 +1,3 @@
+<resources>
+    <string name="empty_hint">Library is empty\n\nTap \"Add source\" and pick a local folder</string>
+</resources>

@@ -82,7 +82,7 @@
     <string name="help_cache">Cache:\nCovers %1$d, %2$s\nIndexes %3$d, %4$s\nUpdates %5$s</string>
     <string name="check_update">Check updates</string>
     <string name="update_source_title">Custom update source</string>
-    <string name="update_source_label">Folder URL with malguem-tv.apk + version.json (tried first; empty = defaults)</string>
+    <string name="update_source_label">Folder URL with malguem-tv.apk (TV) / malguem-pad.apk (tablet) + version.json (tried first; empty = defaults)</string>
     <string name="clear_cache">Clear cache</string>
     <string name="cleared">Cleared %1$s</string>
     <string name="press_back_again">Press BACK again to exit</string>
@@ -169,4 +169,11 @@
     <string name="diag_unreachable">Network unreachable</string>
     <string name="diag_bad_json">Response is not a valid version.json</string>
     <string name="diag_hint">The same error on every source points at DNS or the network. An HTTP code means the network works but the file is missing.</string>
+
+    <!-- Tablet reader -->
+    <string name="help_touch">Touch:\n· Long-press a book — remove from recents / delete its index and cover\n· Long-press a source — edit/delete; long-press Check updates — custom update source\n· While reading: tap left/right edge or swipe to turn pages, volume keys too; tap the middle for the menu; pinch to zoom images</string>
+    <string name="reader_hint">Tap the left/right edge or swipe to turn pages (volume keys work too); tap the middle for the menu</string>
+    <string name="first_page">Already at the first page</string>
+    <string name="last_page">Already at the last page</string>
+    <string name="menu_volume_keys">Volume keys turn pages: %1$s</string>
 </resources>

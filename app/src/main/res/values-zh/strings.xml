@@ -72,7 +72,7 @@
     <string name="help_cache">缓存:\n封面 %1$d 张, %2$s\n索引 %3$d 本, %4$s\n更新包 %5$s</string>
     <string name="check_update">检查更新</string>
     <string name="update_source_title">自定义更新源</string>
-    <string name="update_source_label">含 malguem-tv.apk 与 version.json 的目录地址 (优先使用; 留空走默认源)</string>
+    <string name="update_source_label">含 malguem-tv.apk (电视) / malguem-pad.apk (平板) 与 version.json 的目录地址 (优先使用; 留空走默认源)</string>
     <string name="clear_cache">清空缓存</string>
     <string name="cleared">已清理 %1$s</string>
     <string name="press_back_again">再按一次返回退出</string>
@@ -155,4 +155,11 @@
     <string name="diag_unreachable">网络不可达</string>
     <string name="diag_bad_json">返回内容不是 version.json</string>
     <string name="diag_hint">所有源同一种错误多半是 DNS 或网络问题; 出现 HTTP 码说明网络是通的, 只是文件没发布上去.</string>
+
+    <!-- 平板阅读 -->
+    <string name="help_touch">触屏操作:\n· 长按书 — 从最近阅读移除 / 删除本书索引与封面\n· 长按数据源 — 编辑/删除; 长按"检查更新" — 自定义更新源\n· 阅读中: 点屏幕左右两侧或左右滑翻页, 音量键也能翻; 点中间出菜单; 图片可双指缩放</string>
+    <string name="reader_hint">点屏幕左右两侧或左右滑动翻页 (音量键也行), 点中间出菜单</string>
+    <string name="first_page">已经是第一页</string>
+    <string name="last_page">已经是最后一页</string>
+    <string name="menu_volume_keys">音量键翻页: %1$s</string>
 </resources>
