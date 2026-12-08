@@ -1,6 +1,6 @@
 # malguem
 
-Android TV 上看 epub 漫画/小说的阅读器, 所有操作可用遥控器完成; 另有一个安卓平板版 (触屏, 竖屏为主, 以本地目录为主).
+Android TV 上看 epub 漫画/小说的阅读器, 所有操作可用遥控器完成; 另有一个安卓平板版 (触屏, 竖屏为主, 以本地目录为主), **平板版只给主人自用, 不发布** (CI 不构建, Release/Pages/release 分支里都没有它, 本地构建自己装).
 纯 Java, 单 module (app), 无测试.
 
 ## 注意
@@ -33,13 +33,13 @@ JAVA_HOME=/opt/homebrew/opt/openjdk@21 ANDROID_HOME=$HOME/Library/Android/sdk ./
 
 ## 发版与应用内 OTA 更新
 
-发版流程: commit → 打 `v` 开头的 tag (如 `v1.5.0`) → push tag → GitHub Actions 构建两版签名 APK, 创建 Release,
-并自动把 malguem-tv.apk + malguem-pad.apk + version.json 发布到 GitHub Pages 与 release 分支 (jsDelivr 回源) —— 全程无手动步骤.
+发版流程: commit → 打 `v` 开头的 tag (如 `v1.5.0`) → push tag → GitHub Actions 构建电视版签名 APK, 创建 Release,
+并自动把 malguem-tv.apk + version.json 发布到 GitHub Pages 与 release 分支 (jsDelivr 回源) —— 全程无手动步骤.
 电视端更新源依次尝试: Pages → jsDelivr 三个域 → github → ghproxy 镜像 (大陆无代理时前几个通常有一个能通).
 电视上用首页的"检查更新"按钮拉新版, 长按该按钮可设置自定义更新源 (主人要求不做隐式自动检查).
 
 - `versionName` = tag 名, `versionCode` = CI run_number, 由 release.yml 的 env 注入; 本地构建默认 `dev`/1
-- Release 资产用**固定文件名**: `malguem-tv.apk` / `malguem-pad.apk` 与 `version.json` (`{"tag":"..."}`);
+- Release 资产用**固定文件名**: `malguem-tv.apk` 与 `version.json` (`{"tag":"..."}`);
   客户端走 `releases/latest/download/<固定名>` 这个 GitHub 固定重定向 URL, 不依赖 api.github.com
 - 更新逻辑在 `AppUpdater.java`; `SOURCES` 数组是"直连 → ghproxy 镜像"候选源, 依次尝试, 镜像失效在那里换域名
 - 下载完必须校验包里的 versionName 和 version.json 的 tag 逐字相同 (`verifyVersion`), 只验"是不是 zip"不够.
@@ -66,7 +66,8 @@ JAVA_HOME=/opt/homebrew/opt/openjdk@21 ANDROID_HOME=$HOME/Library/Android/sdk ./
 - 主题/分页脚本/字号档位在 `NovelStyle`, 两版共用 (NovelActivity 也用它, 改了两边都生效)
 - 平板转屏不重建界面 (configChanges), 首页按屏宽重算列数, 阅读界面重排文字页并按章内比例回到原位置
 - 平板首页: 添加数据源时本地目录排第一; 没有菜单键, 帮助做成工具区的一个格子, 长按书 = 移出最近阅读/删索引
-- OTA: 两版各取各的包 (`BuildConfig.APK_NAME` = malguem-tv.apk / malguem-pad.apk), version.json 共用一份
+- OTA: 两版各取各的包 (`BuildConfig.APK_NAME` = malguem-tv.apk / malguem-pad.apk), version.json 共用一份.
+  平板版不发布, 默认源上没有 malguem-pad.apk, 平板上的检查更新只有配了自定义更新源 (自己放的目录) 才有用
 
 ## 架构速记
 

@@ -45,14 +45,14 @@ jobs:
           # 应用内 OTA 更新依赖: versionName=tag 名, versionCode 单调递增
           VERSION_NAME: ${{ github.ref_name }}
           VERSION_CODE: ${{ github.run_number }}
-        run: ./gradlew :app:assembleTvRelease :app:assemblePadRelease
+        # 只发电视版: 平板版 (pad flavor) 主人自用, 不进 Release / Pages / release 分支
+        run: ./gradlew :app:assembleTvRelease
 
       - name: Prepare release assets
         # 固定文件名: 应用内更新走 releases/latest/download/<固定名>, 不依赖 GitHub API, 可套 ghproxy
         run: |
           mkdir -p release
           cp app/build/outputs/apk/tv/release/app-tv-release.apk release/malguem-tv.apk
-          cp app/build/outputs/apk/pad/release/app-pad-release.apk release/malguem-pad.apk
           echo "{\"tag\":\"${GITHUB_REF_NAME}\"}" > release/version.json
 
       - name: Upload artifact
@@ -90,7 +90,6 @@ jobs:
           sleep 30
           curl -s -m 30 "https://purge.jsdelivr.net/gh/${{ github.repository }}@release/version.json" || true
           curl -s -m 30 "https://purge.jsdelivr.net/gh/${{ github.repository }}@release/malguem-tv.apk" || true
-          curl -s -m 30 "https://purge.jsdelivr.net/gh/${{ github.repository }}@release/malguem-pad.apk" || true
 
       # Pages 三步失败不阻塞 (自动开启 Pages 需要仓库管理权限, GITHUB_TOKEN 没有;
       # 需在仓库 Settings -> Pages 把 Source 设为 GitHub Actions 一次, 之后自动生效)
