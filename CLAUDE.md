@@ -38,6 +38,10 @@ JAVA_HOME=/opt/homebrew/opt/openjdk@21 ANDROID_HOME=$HOME/Library/Android/sdk ./
 电视端更新源依次尝试: Pages → jsDelivr 三个域 → github → ghproxy 镜像 (大陆无代理时前几个通常有一个能通).
 电视上用首页的"检查更新"按钮拉新版, 长按该按钮可设置自定义更新源 (主人要求不做隐式自动检查).
 
+- 测试版: tag 名带 `-` (如 `v1.13.0-alpha.1`) 时 CI 只出一个 prerelease, 里面只有签名的 malguem-tv.apk,
+  不传 version.json, 不发 release 分支和 Pages —— 所有更新源都不会指向它, 只能手动下载 `adb install -r`.
+  用途是拿 CI 签名的包覆盖装到电视上自测 (本地没有发版密钥, debug 包盖不上去).
+  装了测试版的电视点"检查更新"会提示正式版是"新版本" (只比字符串是否相同), 但 versionCode 更小装不上, 等下一个正式版即可
 - `versionName` = tag 名, `versionCode` = CI run_number, 由 release.yml 的 env 注入; 本地构建默认 `dev`/1
 - Release 资产用**固定文件名**: `malguem-tv.apk` 与 `version.json` (`{"tag":"..."}`);
   客户端走 `releases/latest/download/<固定名>` 这个 GitHub 固定重定向 URL, 不依赖 api.github.com

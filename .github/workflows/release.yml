@@ -64,12 +64,17 @@ jobs:
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          files: release/*
+          # tag 名带 "-" (如 v1.13.0-alpha.1) 是测试版: 标成 prerelease (不会成为 latest),
+          # 只传 apk 不传 version.json, 下面发 release 分支 / Pages 的步骤全部跳过 ——
+          # 任何更新源都不会指向它, 只能从 Release 页手动下载安装
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          files: ${{ contains(github.ref_name, '-') && 'release/malguem-tv.apk' || 'release/*' }}
           generate_release_notes: true
 
       # ---- 大陆更新源: 同一份资产发到 release 分支(jsDelivr 回源) 与 GitHub Pages, 电视端多源依次试 ----
 
       - name: Publish to release branch
+        if: ${{ !contains(github.ref_name, '-') }}
         # app 内置 jsDelivr 多域名源回源这个分支拉更新.
         # 孤儿单提交强推, 分支永远只有最新一版, 仓库不膨胀
         run: |
@@ -82,6 +87,7 @@ jobs:
           git push --force "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" release:release
 
       - name: Purge jsDelivr cache
+        if: ${{ !contains(github.ref_name, '-') }}
         # @branch 的 URL 有边缘缓存, 主动 purge 让新版本尽快可见 (失败不影响发版).
         # 先等一会再 purge: 刚 push 完 GitHub 的 raw 未必同步好, 这时 purge 触发 jsDelivr 回源,
         # 拿到的还是旧内容, 等于把旧版又缓存了一轮 —— v1.11.2 就是这么变成
@@ -94,16 +100,19 @@ jobs:
       # Pages 三步失败不阻塞 (自动开启 Pages 需要仓库管理权限, GITHUB_TOKEN 没有;
       # 需在仓库 Settings -> Pages 把 Source 设为 GitHub Actions 一次, 之后自动生效)
       - name: Setup Pages
+        if: ${{ !contains(github.ref_name, '-') }}
         continue-on-error: true
         uses: actions/configure-pages@v5
 
       - name: Upload pages artifact
+        if: ${{ !contains(github.ref_name, '-') }}
         continue-on-error: true
         uses: actions/upload-pages-artifact@v3
         with:
           path: release
 
       - name: Deploy to GitHub Pages
+        if: ${{ !contains(github.ref_name, '-') }}
         continue-on-error: true
         id: deployment
         uses: actions/deploy-pages@v4
